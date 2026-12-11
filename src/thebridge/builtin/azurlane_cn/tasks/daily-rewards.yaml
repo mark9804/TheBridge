@@ -5,31 +5,51 @@ stage: draft
 requires: [android.device@1, vision.locator@1]
 parameters:
   locators:
+    missions.entry:
+      pattern: '(?i)^任务|^获得道.?$|^SHIPTYPE$'
     missions.page:
       pattern: '^任务'
       require: ['^前往$|^领取$']
-      absent: ['获得道[具县]']
-    missions.claim:
+      absent: ['获得道.?', '(?i)^SHIPTYPE$']
+    missions.claim-all:
       pattern: '^全部领取$'
       require: ['^领取$']
-    reward.page:
-      pattern: '^获得道[具县]$'
+    missions.claim-one:
+      pattern: '^领取$'
     reward.continue:
       pattern: '^点击继续$'
-      require: ['获得道[具县]']
+      require: ['获得道.?']
+    reward.ship-continue:
+      pattern: '(?i)^SHIPTYPE$'
+      require: ['^检视$', '^锁定$']
 entry: missions
 states:
   missions:
-    expect: missions.page
-    transitions:
-      - locate: missions.claim
-        action: tap_match
-        next: reward
-  reward:
-    expect: reward.page
+    expect: missions.entry
     transitions:
       - locate: reward.continue
         action: tap_match
+        next: settle
+      - locate: reward.ship-continue
+        action: tap_match
+        next: settle
+      - locate: missions.claim-all
+        action: tap_match
+        next: settle
+      - locate: missions.claim-one
+        action: tap_match
+        next: settle
+  settle:
+    expect: missions.entry
+    transitions:
+      - locate: reward.continue
+        action: tap_match
+        next: settle
+      - locate: reward.ship-continue
+        action: tap_match
+        next: settle
+      - locate: missions.page
+        action: observe
         next: done
   done:
     expect: missions.page

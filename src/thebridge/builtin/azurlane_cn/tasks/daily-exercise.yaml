@@ -9,7 +9,7 @@ parameters:
   max_refreshes: 5
   locators:
     exercise.entry:
-      pattern: '^演习次数$|^任务|^出击$|^主线$|^获得道[具县]$'
+      pattern: '^演习次数$|^任务|^出击$|^主线$|^获得道.?$'
     exercise.mission-go:
       pattern: '^前往$'
       anchor: '参与1次军事演习'
@@ -32,10 +32,10 @@ parameters:
       pattern: '^点击继续$'
       require: ['^战斗评价$']
     exercise.reward:
-      pattern: '^获得道[具县]$|^积分[+＋-]?\d+$'
+      pattern: '^获得道.?$|^积分[+＋-]?\d+$'
     exercise.reward-continue:
       pattern: '^点击继续$'
-      require: ['^获得道[具县]$']
+      require: ['^获得道.?$']
     exercise.report:
       pattern: '^积分[+＋-]?\d+$'
     exercise.report-confirm:

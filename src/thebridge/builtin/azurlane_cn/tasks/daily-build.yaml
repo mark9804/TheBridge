@@ -8,7 +8,7 @@ parameters:
     missions.page:
       pattern: '^任务'
       require: ['^前往$|^领取$']
-      absent: ['获得道[具县]']
+      absent: ['获得道.?']
     missions.go:
       pattern: '^前往$'
       anchor: '^建造舰船1次[。.]?$'
@@ -27,10 +27,10 @@ parameters:
       pattern: '^确定$'
       require: ['轻型舰需要消耗', '^「600物资」和「1个心智魔方」$']
     reward.page:
-      pattern: '^获得道[具县]$'
+      pattern: '^获得道.?$'
     reward.continue:
       pattern: '^点击继续$'
-      require: ['获得道[具县]']
+      require: ['获得道.?']
 entry: missions
 states:
   missions:

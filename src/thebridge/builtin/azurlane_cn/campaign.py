@@ -135,6 +135,10 @@ class CampaignLocator(TextLocator):
             if locator_id == "campaign.mode-switch":
                 if switch_label != desired_switch:
                     return None
+                # Step down in normal mode before entering hard mode; higher normal
+                # chapters may not have hard mode unlocked.
+                if self.mode == "hard" and current_chapter > self.chapter:
+                    return None
                 candidates = [box for box, text in texts if text == desired_switch]
             else:
                 if current_chapter != self.chapter or switch_label == desired_switch:
@@ -203,6 +207,15 @@ async def check_campaign() -> None:
     )
     assert await locator.locate(f, "campaign.previous-chapter") is not None
     assert await locator.locate(f, "campaign.next-chapter") is None
+
+    # Higher normal chapters may not have hard mode unlocked; step down first.
+    f = next_frame(
+        TextBox("第14章", Rect(20, 20, 100, 40), 1.0),
+        TextBox("困难", Rect(20, 240, 80, 260), 1.0),
+        TextBox("上一章", Rect(20, 120, 80, 140), 1.0),
+    )
+    assert await locator.locate(f, "campaign.mode-switch") is None
+    assert await locator.locate(f, "campaign.previous-chapter") is not None
 
     # Mode switch inversion: button shows "困难" while currently in normal mode.
     f = next_frame(

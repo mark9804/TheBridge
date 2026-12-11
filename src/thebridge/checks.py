@@ -16,6 +16,7 @@ from thebridge_core.plugins import PluginContext, PluginHost, PluginSpec
 from thebridge_core.runner import StateRunner
 
 from thebridge.builtin.android_adb.plugin import AdbDevice
+from thebridge.builtin.text_locator.plugin import parse_text_rules
 from thebridge.execution import RecordingDevice
 from thebridge.vision import AppRestartableDevice
 
@@ -93,8 +94,10 @@ async def _check_catalog_and_schemas() -> None:
     tasks_dir = Path(__file__).resolve().parent / "builtin" / "azurlane_cn" / "tasks"
     yaml_files = sorted(tasks_dir.glob("*.yaml"))
     assert len(yaml_files) == 13
-    loaded_ids = {load_task(path).id for path in yaml_files}
-    assert loaded_ids == registered_ids
+    loaded_tasks = [load_task(path) for path in yaml_files]
+    assert {task.id for task in loaded_tasks} == registered_ids
+    for task in loaded_tasks:
+        parse_text_rules(task.parameters.get("locators", {}))
 
     schema_path = Path(__file__).resolve().parents[2] / "schemas" / "task.schema.json"
     if schema_path.is_file():

@@ -12,13 +12,13 @@ parameters:
       pattern: '^点击继续$'
       require: ['^战斗评价$', '大获全胜']
     battle.reward:
-      pattern: '^获得道[具县]$'
+      pattern: '^获得道.?$'
     battle.reward-continue:
       pattern: '^点击继续$'
-      require: ['^获得道[具县]$']
+      require: ['^获得道.?$']
     battle.after-reward:
       pattern: '(?i)^EXP|^SHIPTYPE$'
-      absent: ['^获得道[具县]$']
+      absent: ['^获得道.?$']
     battle.ship-continue:
       pattern: '(?i)^SHIPTYPE$'
       require: ['^检视$', '^锁定$']
@@ -27,11 +27,11 @@ parameters:
       require: ['^舰名']
     battle.report:
       pattern: '(?i)^EXP'
-      absent: ['^获得道[具县]$']
+      absent: ['^获得道.?$']
     battle.report-confirm:
       pattern: '^确定$'
       require: ['(?i)^EXP']
-      absent: ['^获得道[具县]$']
+      absent: ['^获得道.?$']
     battle.returning:
       pattern: '(?i)^迎击$|^作战模式$|SETTLEREWARDS'
     battle.settlement-leave:

@@ -25,7 +25,7 @@
 | 可用 | 主线定位 | `thebridge.builtin.azurlane_cn.campaign:CampaignLocator.locate` | `azurlane-cn.campaign-locator@1`：章节翻页、困难/普通模式切换、关卡与连续作战次数校验 |
 | 可用 | 演习选择 | `thebridge.builtin.azurlane_cn.exercise:select_opponent` | `exercise_locator` 复用的纯函数：按主力+先锋总战力筛不超过上限的最低对手 |
 | 可用 | 演习定位 | `thebridge.builtin.azurlane_cn.exercise_locator:ExerciseLocator.locate` | `azurlane-cn.exercise-locator@1`：四卡/详情/剩余次数识别与主动刷新控制 |
-| 可用 | 大世界定位 | `thebridge.builtin.azurlane_cn.opsi_locator:OpsiLocator.locate` | `azurlane-cn.opsi-locator@1`：任务行配对、名称排除、单条补领、材料提交与行计数完成核验 |
+| 可用 | 大世界定位 | `thebridge.builtin.azurlane_cn.opsi_locator:OpsiLocator.locate` | `azurlane-cn.opsi-locator@1`：任务行配对、名称排除、单条补领与行计数完成核验 |
 | 可用 | 战棋纯决策 | `thebridge.builtin.azurlane_cn.battlefield:select_target` | `event_locator` 复用的纯函数：四邻域 BFS、三态行动范围、`clear_all`/`boss_first` 目标与安全移动前缀 |
 | 依赖外部输入 | 地图观察插件 | `thebridge.builtin.azurlane_cn.map_observation:create_plugin`、`thebridge.builtin.azurlane_cn.map_observation:MapObserver`、`thebridge.builtin.azurlane_cn.map_observation:LocalMapObserver.observe`、`thebridge.builtin.azurlane_cn.map_observation:BoardObservation.validate_frame` | `builtin.azurlane-map-input` → `azurlane-cn.map-observer@1`：首次 `observe()` 懒创建会话目录与 Schema，等待外部 JSON 响应 |
 | 依赖外部输入 | 活动关卡定位 | `thebridge.builtin.azurlane_cn.event_locator:EventLocator.locate` | `azurlane-cn.event-locator@1`：结合同帧 OCR 与 `MapObserver`，驱动道中/Boss 切队、分段移动、接战与通关判定 |

@@ -90,7 +90,7 @@ cd web && pnpm build && cd .. && uv run thebridge serve
 | `event-story.yaml` | `vision.locator@1` | 已进入单条活动剧情（含跳过、自动战斗等待与奖励关闭） | 可直接运行 |
 | `daily-campaign.yaml` | `azurlane-cn.campaign-locator@1` | 主线章节页；参数 `stages`、`mode`、`runs`（次数加减点击与普通 12-4 实机战斗待验证） | 需局部注意 |
 | `event-story-all.yaml` | `azurlane-cn.story-locator@1` | 活动剧情列表；参数 `swipe_region`、`max_swipes_without_progress`（终态奖励修订待无干扰真机复测） | 需局部注意 |
-| `opsi-daily.yaml` | `azurlane-cn.opsi-locator@1` | 大世界任务总汇或日常任务板；参数 `exclude_patterns`、`empty_board_pattern`、`submission_rules`（未覆盖迷雾开荒与行动力补充） | 需局部注意 |
+| `opsi-daily.yaml` | `azurlane-cn.opsi-locator@1` | 大世界海域、任务总汇或日常任务板；参数 `exclude_patterns`、`empty_board_pattern`（支持能源补给箱补行动力与默认提交物品，未覆盖迷雾开荒） | 可直接运行 |
 | `event-stage.yaml` | `azurlane-cn.event-locator@1` | 指定活动单关或地图；参数 `stage`、`policy`、`mob_fleet`、`boss_fleet` | 依赖外部地图观察 |
 
 活动 5 个任务的详细用法、策略规则与 `azurlane-cn.map-observer@1` 协议见 [docs/ACTIVITY_TASKS.md](docs/ACTIVITY_TASKS.md)。

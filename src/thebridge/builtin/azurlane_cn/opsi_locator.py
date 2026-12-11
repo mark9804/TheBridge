@@ -5,7 +5,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 from thebridge_core.contracts import Frame, Match, Rect
 from thebridge_core.events import EventBus
 
@@ -20,7 +20,6 @@ class OpsiConfig(BaseModel):
 
     exclude_patterns: tuple[re.Pattern[str], ...] = ()
     empty_board_pattern: re.Pattern[str] | None = None
-    submission_rules: dict[str, str] = Field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -34,10 +33,11 @@ class MissionRow:
 def mission_title(text: str) -> str | None:
     if "仲裁机关" in text:
         return text.replace("：", ":")
-    match = re.fullmatch(r"([\u4e00-\u9fff]+)[^\w|]+([IVX1l|]+|三)", text)
+    match = re.fullmatch(r"([\u4e00-\u9fff]+)[·•・.\-—]+([IVX1l|]*|三)", text)
     if match is None:
         return None
-    tier = match[2].translate(str.maketrans({"1": "I", "l": "I", "|": "I", "三": "III"}))
+    raw_tier = match[2] or "I"
+    tier = raw_tier.translate(str.maketrans({"1": "I", "l": "I", "|": "I", "三": "III"}))
     return f"{match[1]}·{tier}"
 
 
@@ -127,17 +127,10 @@ class OpsiLocator(TextLocator):
 
     async def locate(self, frame: Frame, locator_id: str) -> Match | None:
         if locator_id in {"opsi.reward-leave", "opsi.item-continue"}:
-            if self.pending is None:
-                return None
             match = await super().locate(frame, locator_id)
-            if match is not None:
+            if match is not None and self.pending is not None:
                 self.reward_seen = True
             return match
-        if locator_id == "opsi.exchange-confirm":
-            rule_id = self.config.submission_rules.get(self.pending[0]) if self.pending else None
-            if rule_id is None:
-                return None
-            return await super().locate(frame, rule_id)
         if locator_id in {"opsi.summary-ready", "opsi.next", "opsi.claim", "opsi.refill"}:
             match, rows = await self._summary(frame)
             if match is None:
@@ -219,6 +212,8 @@ async def check_opsi_navigation() -> None:
     assert mission_title("港口防御·三") == "港口防御·III"
     assert mission_title("商船护卫・1II") == "商船护卫·III"
     assert mission_title("商船护卫・IV") == "商船护卫·IV"
+    assert mission_title("塞壬歼灭·") == "塞壬歼灭·I"
+    assert mission_title("前往目标海域回收散落的资源。") is None
 
     class FakeOcr:
         def __init__(self) -> None:
@@ -326,52 +321,45 @@ async def check_opsi_navigation() -> None:
     assert await locator.locate(frame(12), "opsi.completed") is not None
     assert await locator.locate(frame(12), "opsi.board-verify-held") is None
 
-    ocr.mode, ocr.titles = "summary", ["补给兑换·II", "普通作战：仲裁机关"]
-    ocr.row_actions = {"补给兑换·II": "领取"}
+    ocr.mode, ocr.titles = "summary", ["补给兑换·I", "普通作战：仲裁机关"]
+    ocr.row_actions = {"补给兑换·I": "领取"}
     locator = create_opsi_locator(task.parameters, ocr, EventBus())
-    locator.accepted = "补给兑换·II"
+    locator.accepted = "补给兑换·I"
     assert await locator.locate(frame(13), "opsi.summary-ready") is not None
     assert locator.accepted is None
     assert await locator.locate(frame(14), "opsi.next") is None
     assert await locator.locate(frame(15), "opsi.claim") is not None
-    ocr.mode = "confirmation"
+    ocr.mode, ocr.amount, ocr.item = "confirmation", "1000", "作战补给凭证"
     assert await locator.locate(frame(16), "opsi.summary-ready") is None
     assert await locator.locate(frame(17), "opsi.exchange-confirm") is not None
-    ocr.amount = "2001"
-    assert await locator.locate(frame(18), "opsi.exchange-confirm") is None
-    ocr.amount, ocr.item = "2000", "特别兑换凭证"
-    assert await locator.locate(frame(19), "opsi.exchange-confirm") is None
+    ocr.amount, ocr.item = "20", "特别兑換凭证"
+    assert await locator.locate(frame(18), "opsi.exchange-confirm") is not None
     ocr.mode = "reward"
+    assert await locator.locate(frame(19), "opsi.exchange-confirm") is None
     assert await locator.locate(frame(20), "opsi.item-continue") is not None
     assert await locator.locate(frame(21), "opsi.summary-ready") is None
     ocr.mode, ocr.titles = "summary", ["普通作战：仲裁机关"]
     assert await locator.locate(frame(22), "opsi.summary-ready") is not None
     assert locator.completed == 1
 
+    # Resuming directly on a submission modal without a prior pending mission still confirms.
+    resume_locator = create_opsi_locator(task.parameters, ocr, EventBus())
+    ocr.mode = "confirmation"
+    assert await resume_locator.locate(frame(23), "opsi.exchange-confirm") is not None
+
     for filtered in (False, True):
         locator = create_opsi_locator(task.parameters, ocr, EventBus())
         locator.only_excluded = filtered
         ocr.mode, ocr.titles = "board", ["港口防御•1"]
-        assert await locator.locate(frame(23), "opsi.accept") is not None
+        assert await locator.locate(frame(24), "opsi.accept") is not None
         ocr.mode, ocr.titles = "summary", ["港口防御·III", "普通作战：仲裁机关"]
-        confirmed = await locator.locate(frame(24), "opsi.summary-ready")
+        confirmed = await locator.locate(frame(25), "opsi.summary-ready")
         assert (confirmed is not None) == filtered
 
     locator = create_opsi_locator(task.parameters, ocr, EventBus())
     locator.only_excluded, locator.accepted = True, "商船护卫·I"
     ocr.titles = ["商船护卫·III", "商船护卫·IV", "普通作战：仲裁机关"]
-    assert await locator.locate(frame(25), "opsi.summary-ready") is None
-
-    locator = create_opsi_locator(task.parameters, ocr, EventBus())
-    ocr.mode, ocr.titles = "summary", ["海域探索·I", "普通作战：仲裁机关"]
-    ocr.row_actions = {"海域探索·I": "领取"}
-    assert await locator.locate(frame(26), "opsi.claim") is not None
-    ocr.mode, ocr.amount, ocr.item = "confirmation", "10", "特别兑換凭证"
-    assert await locator.locate(frame(27), "opsi.exchange-confirm") is not None
-    ocr.amount = "11"
-    assert await locator.locate(frame(28), "opsi.exchange-confirm") is None
-    ocr.amount, ocr.item = "10", "作战补给凭证"
-    assert await locator.locate(frame(29), "opsi.exchange-confirm") is None
+    assert await locator.locate(frame(26), "opsi.summary-ready") is None
     print("OpSi navigation check passed")
 
 

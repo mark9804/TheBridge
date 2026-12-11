@@ -44,6 +44,8 @@ class StateRunner:
                         continue
                     if appeared.frame_id != frame.id:
                         raise RuntimeError("locator returned a stale frame")
+                    if not appeared.box.fits(frame):
+                        raise RuntimeError("locator returned a box outside the frame")
 
                     if entered_state != state_id:
                         self.events.emit(
@@ -64,26 +66,34 @@ class StateRunner:
                         return result
 
                     for transition in state.transitions:
-                        match = await locator.locate(frame, transition.locate)
-                        if match is None:
-                            continue
-                        if match.frame_id != frame.id:
-                            raise RuntimeError("locator returned a stale frame")
-                        if not match.box.fits(frame):
-                            raise RuntimeError("locator returned a box outside the frame")
-                        if transition.action == "back":
-                            await device.back()
-                        elif transition.action == "tap_match":
-                            await device.tap(match.box.center)
-                        elif transition.action in ("swipe_left", "swipe_right"):
-                            left = Point(match.box.left, match.box.center.y)
-                            right = Point(match.box.right - 1, match.box.center.y)
-                            start, end = (
-                                (right, left)
-                                if transition.action == "swipe_left"
-                                else (left, right)
-                            )
-                            await device.swipe(start, end, 600)
+                        if transition.locate == state.expect:
+                            located = appeared
+                        else:
+                            located = await locator.locate(frame, transition.locate)
+                            if located is None:
+                                continue
+                            if located.frame_id != frame.id:
+                                raise RuntimeError("locator returned a stale frame")
+                        match transition.action:
+                            case "tap_match":
+                                if not located.box.fits(frame):
+                                    raise RuntimeError("locator returned a box outside the frame")
+                                await device.tap(located.box.center)
+                            case "swipe_left" | "swipe_right":
+                                if not located.box.fits(frame):
+                                    raise RuntimeError("locator returned a box outside the frame")
+                                left = Point(located.box.left, located.box.center.y)
+                                right = Point(located.box.right - 1, located.box.center.y)
+                                start, end = (
+                                    (right, left)
+                                    if transition.action == "swipe_left"
+                                    else (left, right)
+                                )
+                                await device.swipe(start, end)
+                            case "back":
+                                await device.back()
+                            case "observe":
+                                pass
                         steps += 1
                         self.events.emit(
                             "bridge.action.finished",
@@ -98,7 +108,7 @@ class StateRunner:
                         state_id = transition.next_state
                         entered_state = None
                         break
-        except BaseException as exc:
+        except Exception as exc:
             message = (
                 f"task timed out in state {state_id}" if isinstance(exc, TimeoutError) else str(exc)
             )

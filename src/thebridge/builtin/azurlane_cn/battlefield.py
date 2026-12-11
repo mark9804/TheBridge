@@ -54,18 +54,18 @@ def select_target(
     reach the enemy destination when ``reaches_target`` is true.
     Supply a fresh observation after every move or battle, including enemy spawns.
     """
-    if policy not in ("clear_all", "boss_first"):
-        raise ValueError("unsupported target policy")
-    if guard_count is None and policy == "clear_all":
-        return Selection(stop_reason="guard_count_unknown")
     if guard_count is not None and guard_count < 0:
         raise ValueError("guard_count must be non-negative")
+    if policy == "clear_all" and guard_count is None:
+        return Selection(stop_reason="guard_count_unknown")
     if mobility == "unknown":
         return Selection(stop_reason="mobility_unknown")
-    if mobility not in ("bounded", "unrestricted"):
-        raise ValueError("unsupported mobility")
-    if mobility == "bounded" and allowed_cells is None:
-        return Selection(stop_reason="movement_range_unknown")
+    if mobility == "bounded":
+        if allowed_cells is None:
+            return Selection(stop_reason="movement_range_unknown")
+        bounded_allowed: Set[Cell] | None = allowed_cells
+    else:
+        bounded_allowed = None
     if origin not in walkable_cells or origin in blocked_cells:
         return Selection(stop_reason="origin_not_walkable")
 
@@ -78,18 +78,18 @@ def select_target(
         candidate_groups = [bosses, guards]
     else:
         if not guards:
-            assert guard_count is not None
-            if guard_count > 0:
+            if guard_count is not None and guard_count > 0:
                 return Selection(stop_reason="guards_not_visible")
             if not bosses:
                 return Selection(stop_reason="boss_not_visible")
         candidate_groups = [guards or bosses]
 
     traversable = set(walkable_cells) - blocked_cells
-    regions = [traversable]
-    if mobility == "bounded":
-        assert allowed_cells is not None
-        regions.insert(0, traversable & (allowed_cells | {origin}))
+    regions = (
+        [traversable & (bounded_allowed | {origin}), traversable]
+        if bounded_allowed is not None
+        else [traversable]
+    )
     no_safe_advance = False
     for candidates in candidate_groups:
         if not candidates:
@@ -123,10 +123,9 @@ def select_target(
                 path.append(cursor)
                 cursor = parents[cursor]
             path.reverse()
-            if mobility == "bounded":
-                assert allowed_cells is not None
+            if bounded_allowed is not None:
                 for index, cell in enumerate(path[1:], start=1):
-                    if cell not in allowed_cells:
+                    if cell not in bounded_allowed:
                         path = path[:index]
                         break
             if len(path) < 2:
@@ -136,7 +135,7 @@ def select_target(
     return Selection(stop_reason="no_safe_advance" if no_safe_advance else "no_reachable_enemy")
 
 
-if __name__ == "__main__":
+def check_battlefield() -> None:
     grid = {(x, y) for x in range(3) for y in range(3)}
     guard = Enemy((2, 0), strength=2)
     common = dict(
@@ -284,3 +283,7 @@ if __name__ == "__main__":
         == near_guard
     )
     print("Battlefield policy check passed")
+
+
+if __name__ == "__main__":
+    check_battlefield()

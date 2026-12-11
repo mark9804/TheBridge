@@ -1,40 +1,45 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from thebridge_core.artifacts import ArtifactRequirement
+from thebridge_core.contracts import ID_PATTERN, SERVICE_PATTERN
+
+Identifier = Annotated[str, Field(pattern=ID_PATTERN)]
+ServiceName = Annotated[str, Field(pattern=SERVICE_PATTERN)]
 
 
 class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
 
 class TransitionSpec(StrictModel):
-    locate: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]+$")
+    locate: Identifier
     action: Literal["tap_match", "back", "observe", "swipe_left", "swipe_right"]
-    next_state: str = Field(alias="next", pattern=r"^[a-z0-9][a-z0-9._-]+$")
+    next_state: Identifier = Field(alias="next")
 
 
 class StateSpec(StrictModel):
-    expect: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]+$")
+    expect: Identifier
     terminal: bool = False
     transitions: tuple[TransitionSpec, ...] = ()
 
 
 class TaskSpec(StrictModel):
     version: Literal[1]
-    id: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]+$")
-    title: str
+    id: Identifier
+    title: str = Field(min_length=1)
     stage: Literal["draft", "stable"] = "draft"
+    locator: ServiceName = "vision.locator@1"
     parameters: dict[str, object] = Field(default_factory=dict)
-    requires: tuple[str, ...] = ()
+    requires: tuple[ServiceName, ...] = ()
     artifacts: tuple[ArtifactRequirement, ...] = ()
-    entry: str
-    states: dict[str, StateSpec]
+    entry: Identifier
+    states: dict[Identifier, StateSpec]
 
     @model_validator(mode="after")
     def validate_graph(self) -> TaskSpec:

@@ -15,7 +15,8 @@
     },
     "title": {
       "title": "Title",
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "stage": {
       "title": "Stage",
@@ -26,6 +27,12 @@
       ],
       "default": "draft"
     },
+    "locator": {
+      "title": "Locator",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]+@[0-9]+$",
+      "default": "vision.locator@1"
+    },
     "parameters": {
       "title": "Parameters",
       "type": "object",
@@ -35,7 +42,8 @@
       "title": "Requires",
       "type": "array",
       "items": {
-        "type": "string"
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]+@[0-9]+$"
       },
       "default": []
     },
@@ -49,11 +57,16 @@
     },
     "entry": {
       "title": "Entry",
-      "type": "string"
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]+$"
     },
     "states": {
       "title": "States",
       "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9._-]+$"
+      },
       "additionalProperties": {
         "$ref": "#/$defs/StateSpec"
       }
@@ -79,7 +92,8 @@
         },
         "uri": {
           "title": "Uri",
-          "type": "string"
+          "type": "string",
+          "pattern": "^(file|modelscope)://"
         },
         "revision": {
           "title": "Revision",
@@ -102,7 +116,28 @@
         "id",
         "uri"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "uri": {
+            "pattern": "^modelscope://"
+          }
+        },
+        "required": [
+          "uri"
+        ]
+      },
+      "then": {
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
     },
     "StateSpec": {
       "title": "StateSpec",
@@ -130,7 +165,34 @@
       "required": [
         "expect"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "terminal": {
+            "const": true
+          }
+        },
+        "required": [
+          "terminal"
+        ]
+      },
+      "then": {
+        "properties": {
+          "transitions": {
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "transitions"
+        ],
+        "properties": {
+          "transitions": {
+            "minItems": 1
+          }
+        }
+      }
     },
     "TransitionSpec": {
       "title": "TransitionSpec",

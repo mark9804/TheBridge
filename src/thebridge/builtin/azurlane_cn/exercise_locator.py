@@ -1,22 +1,24 @@
 from __future__ import annotations
 
+import asyncio
 import re
-from typing import Any
+from collections.abc import Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 from thebridge_core.contracts import Frame, Match, Rect
-from thebridge_core.plugins import PluginContext, PluginSpec
 
 from thebridge.builtin.azurlane_cn.exercise import Opponent, select_opponent
 from thebridge.builtin.text_locator.plugin import TextLocator, TextRule
+from thebridge.vision import TextOcrService
+
+from .common import split_parameters, unique_match
 
 
-class Config(BaseModel):
+class ExerciseConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    max_power: int | None = Field(default=None, gt=0)
-    max_refreshes: int | None = Field(default=None, ge=0, le=5)
-    rules: dict[str, TextRule] = Field(default_factory=dict)
+    max_power: int = Field(gt=0)
+    max_refreshes: int = Field(ge=0, le=5)
 
 
 def same_row(first: Rect, second: Rect) -> bool:
@@ -26,7 +28,7 @@ def same_row(first: Rect, second: Rect) -> bool:
 class ExerciseLocator(TextLocator):
     def __init__(
         self,
-        ocr: Any,
+        ocr: TextOcrService,
         rules: dict[str, TextRule],
         *,
         max_power: int,
@@ -70,10 +72,9 @@ class ExerciseLocator(TextLocator):
                 if len(powers) != 1:
                     return None
                 total_power += powers[0]
-            buttons = [box for box, text in texts if text == "开始演习"]
-            if total_power > self.max_power or len(buttons) != 1:
+            if total_power > self.max_power:
                 return None
-            return Match(frame.id, buttons[0].box, buttons[0].confidence)
+            return unique_match(frame, [box for box, text in texts if text == "开始演习"])
 
         labels = [box for box, text in texts if text == "演习次数"]
         if len(labels) != 1:
@@ -88,7 +89,8 @@ class ExerciseLocator(TextLocator):
         if len(remaining) != 1 or not 0 <= remaining[0] <= 10:
             return None
         if self.pending_refresh is not None and remaining[0] != self.pending_refresh[1]:
-            raise RuntimeError("等待刷新确认时演习次数发生变化，停止以避免误计刷新")
+            # Wait for the next frame on transient N/10 OCR misreads while refresh settles.
+            return None
         if locator_id == "exercise.exhausted":
             if remaining[0] != 0:
                 return None
@@ -107,9 +109,7 @@ class ExerciseLocator(TextLocator):
         for index, main in enumerate(main_labels):
             right = main_labels[index + 1].box.left if index < 3 else frame.width
             column_left = (
-                (main_labels[index - 1].box.center.x + main.box.center.x) / 2
-                if index > 0
-                else 0
+                (main_labels[index - 1].box.center.x + main.box.center.x) / 2 if index > 0 else 0
             )
             column_right = (
                 (main.box.center.x + main_labels[index + 1].box.center.x) / 2
@@ -159,51 +159,37 @@ class ExerciseLocator(TextLocator):
             return None
         if self.refreshes >= self.max_refreshes:
             raise RuntimeError("无合格对手且本轮刷新额度已用尽")
-        buttons = [box for box, text in texts if re.fullmatch(r"更[换換]对手", text)]
-        if len(buttons) != 1:
+        button = unique_match(
+            frame, [box for box, text in texts if re.fullmatch(r"更[换換]对手", text)]
+        )
+        if button is None:
             return None
         # The runner taps returned matches; confirm the changed list before another action.
         self.pending_refresh = signature, remaining[0]
-        return Match(frame.id, buttons[0].box, buttons[0].confidence)
+        return button
 
 
-class ExercisePlugin:
-    spec = PluginSpec(
-        id="builtin.azurlane-exercise",
-        version="0.1.0",
-        requires=("vision.text@1",),
-        provides=("vision.locator@1",),
+def create_exercise_locator(
+    parameters: Mapping[str, object],
+    ocr: TextOcrService,
+) -> ExerciseLocator:
+    rules, options = split_parameters(parameters)
+    config = ExerciseConfig.model_validate(options)
+    return ExerciseLocator(
+        ocr,
+        rules,
+        max_power=config.max_power,
+        max_refreshes=config.max_refreshes,
     )
-    config_model = Config
-
-    async def activate(self, context: PluginContext, config: BaseModel) -> None:
-        parsed = Config.model_validate(config)
-        if parsed.max_power is None or parsed.max_refreshes is None:
-            raise ValueError("Exercise configuration requires max_power and max_refreshes")
-        context.provide(
-            "vision.locator@1",
-            ExerciseLocator(
-                context.require("vision.text@1"),
-                parsed.rules,
-                max_power=parsed.max_power,
-                max_refreshes=parsed.max_refreshes,
-            ),
-        )
-
-    async def deactivate(self) -> None:
-        return None
 
 
-def create_plugin() -> ExercisePlugin:
-    return ExercisePlugin()
-
-
-if __name__ == "__main__":
-    import asyncio
+async def check_exercise_locator() -> None:
+    from pathlib import Path
 
     import numpy as np
+    from thebridge_core.dsl import load_task
 
-    from thebridge.builtin.macos_vision.plugin import TextBox
+    from thebridge.vision import TextBox
 
     class FakeOcr:
         calls = 0
@@ -211,10 +197,21 @@ if __name__ == "__main__":
         def __init__(self, remaining: int = 10, missing: bool = False) -> None:
             self.remaining = remaining
             self.missing = missing
+            self.detail_powers: tuple[int, int] | None = None
             self.powers = ((14248, 11543), (1372, 2846), (15065, 13389), (16946, 13679))
 
         async def read(self, frame: Frame) -> tuple[TextBox, ...]:
             self.calls += 1
+            if self.detail_powers is not None:
+                main, vanguard = self.detail_powers
+                return (
+                    TextBox("演习对手信息", Rect(100, 10, 220, 30), 1),
+                    TextBox("综合实力", Rect(40, 80, 100, 100), 1),
+                    TextBox(str(main), Rect(110, 80, 170, 100), 1),
+                    TextBox("综合实力", Rect(260, 80, 320, 100), 1),
+                    TextBox(str(vanguard), Rect(330, 80, 390, 100), 1),
+                    TextBox("开始演习", Rect(420, 150, 500, 170), 1),
+                )
             boxes = [
                 TextBox("通习", Rect(1, 1, 40, 20), 1),
                 TextBox("演习次数", Rect(400, 20, 460, 40), 1),
@@ -228,62 +225,78 @@ if __name__ == "__main__":
                     (
                         TextBox("主力：", Rect(left, 60, left + 40, 80), 1),
                         TextBox(str(main), Rect(left + 45, 60, left + 95, 80), 1),
-                        TextBox(
-                            "先锋：", Rect(vanguard_left, 90, vanguard_left + 40, 110), 1
-                        ),
+                        TextBox("先锋：", Rect(vanguard_left, 90, vanguard_left + 40, 110), 1),
                     )
                 )
                 if not (self.missing and index == 3):
-                    boxes.append(
-                        TextBox(str(vanguard), Rect(left + 45, 90, left + 95, 110), 1)
-                    )
+                    boxes.append(TextBox(str(vanguard), Rect(left + 45, 90, left + 95, 110), 1))
             return tuple(boxes)
 
-    async def check() -> None:
-        frame = Frame(1, np.zeros((200, 550, 3), dtype=np.uint8))
-        ocr = FakeOcr()
-        locator = ExerciseLocator(ocr, {}, max_power=26000, max_refreshes=5)
-        chosen = await locator.locate(frame, "exercise.opponent")
-        assert chosen is not None and chosen.box.left == 146
-        assert await locator.locate(frame, "exercise.refresh") is None
-        assert await locator.locate(frame, "exercise.exhausted") is None
-        assert ocr.calls == 1
-        low_limit = ExerciseLocator(FakeOcr(), {}, max_power=1, max_refreshes=5)
-        assert await low_limit.locate(frame, "exercise.opponent") is None
-        assert await low_limit.locate(frame, "exercise.refresh") is not None
-        incomplete = ExerciseLocator(FakeOcr(missing=True), {}, max_power=1, max_refreshes=5)
-        assert await incomplete.locate(frame, "exercise.opponent") is None
-        assert await incomplete.locate(frame, "exercise.refresh") is None
-        exhausted = ExerciseLocator(FakeOcr(remaining=0), {}, max_power=26000, max_refreshes=5)
-        assert await exhausted.locate(frame, "exercise.exhausted") is not None
-        assert await exhausted.locate(frame, "exercise.opponent") is None
-        refresh_ocr = FakeOcr()
-        refresh = ExerciseLocator(refresh_ocr, {}, max_power=1, max_refreshes=1)
-        assert await refresh.locate(frame, "exercise.refresh") is not None
-        assert await refresh.locate(frame, "exercise.refresh") is None
-        assert await refresh.locate(frame, "exercise.opponent") is None
-        assert refresh.refreshes == 0
-        refresh_ocr.powers = ((14249, 11543), *refresh_ocr.powers[1:])
-        refreshed = Frame(2, frame.image)
-        assert await refresh.locate(refreshed, "exercise.opponent") is None
-        assert refresh.refreshes == 1 and refresh.pending_refresh is None
-        try:
-            await refresh.locate(refreshed, "exercise.refresh")
-        except RuntimeError as exc:
-            assert "本轮刷新额度已用尽" in str(exc)
-        else:
-            raise AssertionError("exhausted refresh budget must stop the run")
-        for budget in (0, 5):
-            changed_ocr = FakeOcr()
-            changed = ExerciseLocator(changed_ocr, {}, max_power=1, max_refreshes=budget)
-            try:
-                await changed.locate(frame, "exercise.refresh")
-                changed_ocr.remaining = 0
-                await changed.locate(Frame(3, frame.image), "exercise.exhausted")
-            except RuntimeError as exc:
-                assert "额度已用尽" in str(exc) if budget == 0 else "次数发生变化" in str(exc)
-            else:
-                raise AssertionError("invalid refresh state must stop the run")
-        print("Exercise locator check passed")
+    task = load_task(Path(__file__).with_name("tasks") / "daily-exercise.yaml")
+    frame = Frame(1, np.zeros((200, 550, 3), dtype=np.uint8))
+    ocr = FakeOcr()
+    locator = create_exercise_locator(task.parameters, ocr)
+    chosen = await locator.locate(frame, "exercise.opponent")
+    assert chosen is not None and chosen.box.left == 146
+    assert await locator.locate(frame, "exercise.refresh") is None
+    assert await locator.locate(frame, "exercise.exhausted") is None
+    assert ocr.calls == 1
 
-    asyncio.run(check())
+    # Detail screen confirmation against max_power.
+    ocr.detail_powers = (13000, 13000)
+    assert await locator.locate(Frame(2, frame.image), "exercise.start") is not None
+    ocr.detail_powers = (14000, 13000)
+    assert await locator.locate(Frame(3, frame.image), "exercise.start") is None
+
+    low_limit = ExerciseLocator(FakeOcr(), {}, max_power=1, max_refreshes=5)
+    assert await low_limit.locate(frame, "exercise.opponent") is None
+    assert await low_limit.locate(frame, "exercise.refresh") is not None
+    incomplete = ExerciseLocator(FakeOcr(missing=True), {}, max_power=1, max_refreshes=5)
+    assert await incomplete.locate(frame, "exercise.opponent") is None
+    assert await incomplete.locate(frame, "exercise.refresh") is None
+    exhausted = ExerciseLocator(FakeOcr(remaining=0), {}, max_power=26000, max_refreshes=5)
+    assert await exhausted.locate(frame, "exercise.exhausted") is not None
+    assert await exhausted.locate(frame, "exercise.opponent") is None
+
+    refresh_ocr = FakeOcr()
+    refresh = ExerciseLocator(refresh_ocr, {}, max_power=1, max_refreshes=1)
+    assert await refresh.locate(frame, "exercise.refresh") is not None
+    assert await refresh.locate(frame, "exercise.refresh") is None
+    assert await refresh.locate(frame, "exercise.opponent") is None
+    assert refresh.refreshes == 0
+    refresh_ocr.powers = ((14249, 11543), *refresh_ocr.powers[1:])
+    refreshed = Frame(4, frame.image)
+    assert await refresh.locate(refreshed, "exercise.opponent") is None
+    assert refresh.refreshes == 1 and refresh.pending_refresh is None
+    try:
+        await refresh.locate(refreshed, "exercise.refresh")
+    except RuntimeError as exc:
+        assert "本轮刷新额度已用尽" in str(exc)
+    else:
+        raise AssertionError("exhausted refresh budget must stop the run")
+
+    zero_budget = ExerciseLocator(FakeOcr(), {}, max_power=1, max_refreshes=0)
+    try:
+        await zero_budget.locate(frame, "exercise.refresh")
+    except RuntimeError as exc:
+        assert "额度已用尽" in str(exc)
+    else:
+        raise AssertionError("zero refresh budget must stop the run")
+
+    # Transient N/10 misread while waiting for refresh returns None instead of crashing.
+    flicker_ocr = FakeOcr()
+    flicker = ExerciseLocator(flicker_ocr, {}, max_power=1, max_refreshes=5)
+    assert await flicker.locate(frame, "exercise.refresh") is not None
+    flicker_ocr.remaining = 0
+    assert await flicker.locate(Frame(5, frame.image), "exercise.exhausted") is None
+    assert await flicker.locate(Frame(6, frame.image), "exercise.opponent") is None
+    assert flicker.refreshes == 0
+    flicker_ocr.remaining = 10
+    flicker_ocr.powers = ((14249, 11543), *flicker_ocr.powers[1:])
+    assert await flicker.locate(Frame(7, frame.image), "exercise.opponent") is None
+    assert flicker.refreshes == 1 and flicker.pending_refresh is None
+    print("Exercise locator check passed")
+
+
+if __name__ == "__main__":
+    asyncio.run(check_exercise_locator())

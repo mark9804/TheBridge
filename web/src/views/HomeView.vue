@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, onUnmounted } from 'vue'
 
 import { useRuntimeStore } from '@/stores/runtime'
 
@@ -8,6 +8,10 @@ const runtime = useRuntimeStore()
 onMounted(() => {
   void runtime.refresh()
   runtime.connectEvents()
+})
+
+onUnmounted(() => {
+  runtime.disconnectEvents()
 })
 </script>
 
@@ -33,7 +37,7 @@ onMounted(() => {
       </article>
       <article>
         <span>已激活插件</span>
-        <strong>{{ runtime.plugins.filter((plugin) => plugin.active).length }}</strong>
+        <strong>{{ runtime.activePlugins }}</strong>
       </article>
       <article>
         <span>可运行任务</span>

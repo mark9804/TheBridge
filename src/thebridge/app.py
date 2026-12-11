@@ -16,6 +16,8 @@ from thebridge_core.dsl import TaskCatalog
 from thebridge_core.events import Event, EventBus
 from thebridge_core.plugins import PluginHost
 
+from thebridge import __version__
+
 events = EventBus()
 tasks = TaskCatalog()
 artifacts = ArtifactStore()
@@ -53,22 +55,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "timeout_seconds": os.environ.get("THEBRIDGE_ADB_TIMEOUT", "10"),
         }
     }
-    if priority := os.environ.get("THEBRIDGE_COMMISSION_PRIORITY"):
-        configs["builtin.azurlane-cn"] = {
-            "commission_priority": [item.strip() for item in priority.split(",")]
-        }
     host.discover(configs)
     configured = os.environ.get("THEBRIDGE_PLUGINS", "builtin.azurlane-cn")
     enabled = {item.strip() for item in configured.split(",") if item.strip()}
     await host.start(enabled)
-    app.state.host = host
     try:
         yield
     finally:
         await host.stop()
 
 
-app = FastAPI(title="TheBridge", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="TheBridge", version=__version__, lifespan=lifespan)
 
 
 @app.get("/api/v1/health")
@@ -94,7 +91,10 @@ def list_plugins() -> list[PluginSummary]:
 def list_tasks() -> list[TaskSummary]:
     result: list[TaskSummary] = []
     for task in tasks.all():
-        missing_services = [service for service in task.requires if service not in host.services]
+        required_services = tuple(dict.fromkeys((*task.requires, task.locator)))
+        missing_services = [
+            service for service in required_services if service not in host.services
+        ]
         missing_artifacts = artifacts.missing(task.artifacts)
         result.append(
             TaskSummary(

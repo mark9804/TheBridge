@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import re
-from typing import Any, Literal
+from collections.abc import Mapping
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from thebridge_core.contracts import Frame, Match
-from thebridge_core.plugins import PluginContext, PluginSpec
 
 from thebridge.builtin.text_locator.plugin import TextLocator, TextRule
+from thebridge.vision import TextOcrService
+
+from .common import split_parameters, unique_match
 
 
 class Stages(BaseModel):
@@ -17,19 +21,18 @@ class Stages(BaseModel):
     normal: str = Field(pattern=r"^[1-9]\d*-[1-9]\d*$")
 
 
-class Config(BaseModel):
+class CampaignConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    stages: Stages | None = None
-    mode: Literal["hard", "normal"] | None = None
-    runs: int | None = Field(default=None, ge=1, le=3)
-    rules: dict[str, TextRule] = Field(default_factory=dict)
+    stages: Stages
+    mode: Literal["hard", "normal"]
+    runs: int = Field(ge=1, le=3)
 
 
 class CampaignLocator(TextLocator):
     def __init__(
         self,
-        ocr: Any,
+        ocr: TextOcrService,
         rules: dict[str, TextRule],
         *,
         stage: str,
@@ -60,11 +63,7 @@ class CampaignLocator(TextLocator):
         if locator_id == "campaign.briefing-go":
             if not any(self.stage_pattern.search(text) for _, text in texts):
                 return None
-            candidates = [box for box, text in texts if text == "立刻前往"]
-            if len(candidates) != 1:
-                return None
-            selected = candidates[0]
-            return Match(frame.id, selected.box, selected.confidence)
+            return unique_match(frame, [box for box, text in texts if text == "立刻前往"])
 
         if locator_id == "campaign.result-leave":
             if not any("合计获得奖励" in text for _, text in texts) or not any(
@@ -74,21 +73,14 @@ class CampaignLocator(TextLocator):
             results = [
                 match
                 for _, text in texts
-                if (
-                    match := re.fullmatch(
-                        r"计划连续作战(\d+)次，实际完成作战(\d+)次[。.]?", text
-                    )
-                )
+                if (match := re.fullmatch(r"计划连续作战(\d+)次，实际完成作战(\d+)次[。.]?", text))
             ]
-            if len(results) != 1 or any(
-                int(value) != self.runs for value in results[0].groups()
-            ):
+            if len(results) != 1:
                 return None
-            candidates = [box for box, text in texts if text == "离开"]
-            if len(candidates) != 1:
+            planned, actual = map(int, results[0].groups())
+            if planned != self.runs or not (1 <= actual <= planned):
                 return None
-            selected = candidates[0]
-            return Match(frame.id, selected.box, selected.confidence)
+            return unique_match(frame, [box for box, text in texts if text == "离开"])
 
         if locator_id.startswith("campaign.runs-"):
             labels = [box for box, text in texts if text == "作战次数"]
@@ -116,16 +108,10 @@ class CampaignLocator(TextLocator):
                 return await super().locate(frame, "campaign.runs-minus")
             if current_runs != self.runs:
                 return None
-            candidates = [box for box, text in texts if text == "出击"]
-            if len(candidates) != 1:
-                return None
-            selected = candidates[0]
-            return Match(frame.id, selected.box, selected.confidence)
+            return unique_match(frame, [box for box, text in texts if text == "出击"])
 
         chapters = {
-            int(match.group(1))
-            for _, text in texts
-            if (match := re.fullmatch(r"第(\d+)章", text))
+            int(match.group(1)) for _, text in texts if (match := re.fullmatch(r"第(\d+)章", text))
         }
         if len(chapters) != 1:
             return None
@@ -153,43 +139,141 @@ class CampaignLocator(TextLocator):
             else:
                 if current_chapter != self.chapter or switch_label == desired_switch:
                     return None
-                candidates = [
-                    box for box, text in texts if self.stage_pattern.search(text)
-                ]
-        if len(candidates) != 1:
-            return None
-        selected = candidates[0]
-        return Match(frame.id, selected.box, selected.confidence)
+                candidates = [box for box, text in texts if self.stage_pattern.search(text)]
+        return unique_match(frame, candidates)
 
 
-class CampaignPlugin:
-    spec = PluginSpec(
-        id="builtin.azurlane-campaign",
-        version="0.1.0",
-        requires=("vision.text@1",),
-        provides=("vision.locator@1",),
+def create_campaign_locator(
+    parameters: Mapping[str, object],
+    ocr: TextOcrService,
+) -> CampaignLocator:
+    rules, options = split_parameters(parameters)
+    config = CampaignConfig.model_validate(options)
+    stage = config.stages.hard if config.mode == "hard" else config.stages.normal
+    return CampaignLocator(
+        ocr,
+        rules,
+        stage=stage,
+        mode=config.mode,
+        runs=config.runs,
     )
-    config_model = Config
 
-    async def activate(self, context: PluginContext, config: BaseModel) -> None:
-        parsed = Config.model_validate(config)
-        if parsed.stages is None or parsed.mode is None or parsed.runs is None:
-            raise ValueError("Campaign configuration requires stages, mode, and runs")
-        stage = parsed.stages.hard if parsed.mode == "hard" else parsed.stages.normal
-        context.provide(
-            "vision.locator@1",
-            CampaignLocator(
-                context.require("vision.text@1"),
-                parsed.rules,
-                stage=stage,
-                mode=parsed.mode,
-                runs=parsed.runs,
-            ),
+
+async def check_campaign() -> None:
+    from pathlib import Path
+
+    import numpy as np
+    from thebridge_core.contracts import Rect
+    from thebridge_core.dsl import load_task
+
+    from thebridge.vision import TextBox
+
+    class FakeOcr:
+        def __init__(self) -> None:
+            self.boxes: tuple[TextBox, ...] = ()
+
+        async def read(self, frame: Frame) -> tuple[TextBox, ...]:
+            return self.boxes
+
+    task = load_task(Path(__file__).with_name("tasks") / "daily-campaign.yaml")
+    ocr = FakeOcr()
+    locator = create_campaign_locator(task.parameters, ocr)
+    pixels = np.zeros((300, 600, 3), dtype=np.uint8)
+    frame_id = 0
+
+    def next_frame(*boxes: TextBox) -> Frame:
+        nonlocal frame_id
+        frame_id += 1
+        ocr.boxes = boxes
+        return Frame(frame_id, pixels)
+
+    # Chapter stepping.
+    f = next_frame(
+        TextBox("第11章", Rect(20, 20, 100, 40), 1.0),
+        TextBox("下一章", Rect(500, 120, 560, 140), 1.0),
+        TextBox("上一章", Rect(20, 120, 80, 140), 1.0),
+    )
+    assert await locator.locate(f, "campaign.next-chapter") is not None
+    assert await locator.locate(f, "campaign.previous-chapter") is None
+
+    f = next_frame(
+        TextBox("第13章", Rect(20, 20, 100, 40), 1.0),
+        TextBox("下一章", Rect(500, 120, 560, 140), 1.0),
+        TextBox("上一章", Rect(20, 120, 80, 140), 1.0),
+    )
+    assert await locator.locate(f, "campaign.previous-chapter") is not None
+    assert await locator.locate(f, "campaign.next-chapter") is None
+
+    # Mode switch inversion: button shows "困难" while currently in normal mode.
+    f = next_frame(
+        TextBox("第12章", Rect(20, 20, 100, 40), 1.0),
+        TextBox("困难", Rect(20, 240, 80, 260), 1.0),
+        TextBox("12-2 关卡", Rect(200, 120, 290, 140), 1.0),
+    )
+    assert await locator.locate(f, "campaign.mode-switch") is not None
+    assert await locator.locate(f, "campaign.stage") is None
+
+    f = next_frame(
+        TextBox("第12章", Rect(20, 20, 100, 40), 1.0),
+        TextBox("普通", Rect(20, 240, 80, 260), 1.0),
+        TextBox("12-2 关卡", Rect(200, 120, 290, 140), 1.0),
+    )
+    assert await locator.locate(f, "campaign.mode-switch") is None
+    assert await locator.locate(f, "campaign.stage") is not None
+
+    # Briefing confirmation requires matching target stage.
+    f = next_frame(
+        TextBox("12-2 关卡", Rect(100, 40, 200, 60), 1.0),
+        TextBox("立刻前往", Rect(400, 220, 480, 240), 1.0),
+    )
+    assert await locator.locate(f, "campaign.briefing-go") is not None
+    f = next_frame(
+        TextBox("12-4 关卡", Rect(100, 40, 200, 60), 1.0),
+        TextBox("立刻前往", Rect(400, 220, 480, 240), 1.0),
+    )
+    assert await locator.locate(f, "campaign.briefing-go") is None
+
+    # Runs adjustment via offset rules and start confirmation.
+    for count, expected_id in ((2, "campaign.runs-increase"), (4, "campaign.runs-decrease")):
+        f = next_frame(
+            TextBox("连续作战", Rect(200, 20, 280, 40), 1.0),
+            TextBox("作战次数", Rect(100, 120, 180, 140), 1.0),
+            TextBox(str(count), Rect(240, 120, 260, 140), 1.0),
+            TextBox("出击", Rect(400, 220, 460, 240), 1.0),
         )
+        matched = await locator.locate(f, expected_id)
+        assert matched is not None
+        assert await locator.locate(f, "campaign.runs-start") is None
 
-    async def deactivate(self) -> None:
-        return None
+    f = next_frame(
+        TextBox("连续作战", Rect(200, 20, 280, 40), 1.0),
+        TextBox("作战次数", Rect(100, 120, 180, 140), 1.0),
+        TextBox("3", Rect(240, 120, 260, 140), 1.0),
+        TextBox("出击", Rect(400, 220, 460, 240), 1.0),
+    )
+    assert await locator.locate(f, "campaign.runs-increase") is None
+    assert await locator.locate(f, "campaign.runs-decrease") is None
+    assert await locator.locate(f, "campaign.runs-start") is not None
+
+    # Result leave accepts full completion and partial completion (1 <= actual <= planned).
+    for summary, should_leave in (
+        ("计划连续作战3次，实际完成作战3次。", True),
+        ("计划连续作战3次，实际完成作战2次。", True),
+        ("计划连续作战3次，实际完成作战1次", True),
+        ("计划连续作战3次，实际完成作战0次。", False),
+        ("计划连续作战3次，实际完成作战4次。", False),
+        ("计划连续作战2次，实际完成作战2次。", False),
+    ):
+        f = next_frame(
+            TextBox("合计获得奖励", Rect(100, 20, 220, 40), 1.0),
+            TextBox("连续作战已完成", Rect(100, 50, 240, 70), 1.0),
+            TextBox(summary, Rect(100, 80, 400, 100), 1.0),
+            TextBox("离开", Rect(420, 220, 480, 240), 1.0),
+        )
+        assert (await locator.locate(f, "campaign.result-leave") is not None) == should_leave
+
+    print("Campaign locator check passed")
 
 
-def create_plugin() -> CampaignPlugin:
-    return CampaignPlugin()
+if __name__ == "__main__":
+    asyncio.run(check_campaign())

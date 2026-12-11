@@ -14,6 +14,7 @@ export const useRuntimeStore = defineStore('runtime', () => {
   const connected = ref(false)
   let eventSource: EventSource | null = null
 
+  const activePlugins = computed(() => plugins.value.filter((plugin) => plugin.active).length)
   const availableTasks = computed(() => tasks.value.filter((task) => task.available).length)
 
   async function refresh(): Promise<void> {
@@ -35,9 +36,18 @@ export const useRuntimeStore = defineStore('runtime', () => {
     }
   }
 
-  function connectEvents(): void {
+  function disconnectEvents(): void {
     eventSource?.close()
-    eventSource = new EventSource('/api/v1/events/stream')
+    eventSource = null
+    connected.value = false
+  }
+
+  function connectEvents(): void {
+    disconnectEvents()
+    const lastId = events.value.at(-1)?.id ?? 0
+    const streamUrl =
+      lastId > 0 ? `/api/v1/events/stream?after=${lastId}` : '/api/v1/events/stream'
+    eventSource = new EventSource(streamUrl)
     eventSource.onopen = () => {
       connected.value = true
     }
@@ -46,11 +56,15 @@ export const useRuntimeStore = defineStore('runtime', () => {
     }
     eventSource.onmessage = (message) => {
       const event = JSON.parse(message.data) as PublicEvent
+      if (events.value.some((item) => item.id === event.id)) {
+        return
+      }
       events.value = [...events.value.slice(-199), event]
     }
   }
 
   return {
+    activePlugins,
     availableTasks,
     connected,
     error,
@@ -60,6 +74,7 @@ export const useRuntimeStore = defineStore('runtime', () => {
     plugins,
     tasks,
     connectEvents,
+    disconnectEvents,
     refresh,
   }
 })

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
+
+ID_PATTERN = r"^[a-z0-9][a-z0-9._-]+$"
+SERVICE_PATTERN = r"^[a-z0-9][a-z0-9._-]+@[0-9]+$"
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,3 +75,11 @@ class DeviceService(Protocol):
 
 class LocatorService(Protocol):
     async def locate(self, frame: Frame, locator_id: str) -> Match | None: ...
+
+
+class LocatorFactory(Protocol):
+    def create(
+        self,
+        parameters: Mapping[str, object],
+        services: Mapping[str, Any],
+    ) -> LocatorService: ...

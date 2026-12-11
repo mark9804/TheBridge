@@ -8,18 +8,18 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from thebridge_core.artifacts import ArtifactRequirement, ArtifactStore
-from thebridge_core.dsl import TaskCatalog, TaskSpec
+from thebridge_core.dsl import Identifier, ServiceName, TaskCatalog, TaskSpec
 from thebridge_core.events import EventBus
 
 
 class PluginSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    id: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]+$")
-    version: str
+    id: Identifier
+    version: str = Field(min_length=1)
     api: Literal[1] = 1
-    provides: tuple[str, ...] = ()
-    requires: tuple[str, ...] = ()
+    provides: tuple[ServiceName, ...] = ()
+    requires: tuple[ServiceName, ...] = ()
     artifacts: tuple[ArtifactRequirement, ...] = ()
 
 
@@ -76,7 +76,8 @@ class PluginContext:
 @dataclass(slots=True)
 class RegisteredPlugin:
     plugin: Plugin
-    config: BaseModel
+    raw_config: object | None = None
+    config: BaseModel | None = None
     active: bool = False
 
 
@@ -99,8 +100,7 @@ class PluginHost:
     def register(self, plugin: Plugin, config: object | None = None) -> None:
         if plugin.spec.id in self.plugins:
             raise ValueError(f"duplicate plugin: {plugin.spec.id}")
-        parsed_config = plugin.config_model.model_validate(config or {})
-        self.plugins[plugin.spec.id] = RegisteredPlugin(plugin=plugin, config=parsed_config)
+        self.plugins[plugin.spec.id] = RegisteredPlugin(plugin=plugin, raw_config=config)
 
     def discover(self, configs: dict[str, object] | None = None) -> None:
         plugin_configs = configs or {}
@@ -110,6 +110,9 @@ class PluginHost:
             self.register(plugin, plugin_configs.get(plugin.spec.id))
 
     async def start(self, enabled: set[str]) -> None:
+        if self._activation_order:
+            raise RuntimeError("plugin host already started")
+
         unknown = enabled - self.plugins.keys()
         if unknown:
             raise ValueError(f"unknown plugins: {', '.join(sorted(unknown))}")
@@ -119,50 +122,59 @@ class PluginHost:
             for service in registered.plugin.spec.provides:
                 providers.setdefault(service, set()).add(plugin_id)
 
+        # Pull in unique providers to a fixed point so resolution does not depend on set order.
         selected = set(enabled)
-        chosen_providers: dict[tuple[str, str], str] = {}
-        pending = list(enabled)
-        while pending:
-            plugin_id = pending.pop()
+        while True:
+            added: set[str] = set()
+            for plugin_id in selected:
+                for service in self.plugins[plugin_id].plugin.spec.requires:
+                    if service in self.services:
+                        continue
+                    candidates = providers.get(service, set())
+                    if not candidates:
+                        raise ValueError(f"missing service {service} for plugin {plugin_id}")
+                    if len(candidates) == 1:
+                        provider = next(iter(candidates))
+                        if provider not in selected:
+                            added.add(provider)
+            if not added:
+                break
+            selected |= added
+
+        active_providers: dict[str, str] = {}
+        for plugin_id in selected:
+            for service in self.plugins[plugin_id].plugin.spec.provides:
+                if service in self.services or service in active_providers:
+                    raise ValueError(f"duplicate active service provider: {service}")
+                active_providers[service] = plugin_id
+
+        graph: dict[str, set[str]] = {}
+        for plugin_id in selected:
+            deps: set[str] = set()
             for service in self.plugins[plugin_id].plugin.spec.requires:
                 if service in self.services:
                     continue
-                candidates = providers.get(service, set())
-                explicit_candidates = candidates & enabled
-                if len(explicit_candidates) == 1:
-                    provider = next(iter(explicit_candidates))
-                elif len(explicit_candidates) > 1:
-                    raise ValueError(f"ambiguous service provider: {service}")
-                elif len(candidates) == 1:
-                    provider = next(iter(candidates))
-                elif not candidates:
-                    raise ValueError(f"missing service {service} for plugin {plugin_id}")
-                else:
+                provider = active_providers.get(service)
+                if provider is None:
                     raise ValueError(
                         f"ambiguous service provider for {plugin_id}: {service}; "
                         "enable exactly one provider"
                     )
-                chosen_providers[plugin_id, service] = provider
-                if provider not in selected:
-                    selected.add(provider)
-                    pending.append(provider)
+                deps.add(provider)
+            graph[plugin_id] = deps
 
-        for service, candidates in providers.items():
-            active_candidates = candidates & selected
-            if len(active_candidates) > 1 or (service in self.services and active_candidates):
-                raise ValueError(f"duplicate active service provider: {service}")
-
-        graph = {
-            plugin_id: {
-                chosen_providers[plugin_id, service]
-                for service in self.plugins[plugin_id].plugin.spec.requires
-                if service not in self.services
-            }
-            for plugin_id in selected
+        order = tuple(TopologicalSorter(graph).static_order())
+        parsed_configs = {
+            plugin_id: self.plugins[plugin_id].plugin.config_model.model_validate(
+                {}
+                if self.plugins[plugin_id].raw_config is None
+                else self.plugins[plugin_id].raw_config
+            )
+            for plugin_id in order
         }
 
         try:
-            for plugin_id in TopologicalSorter(graph).static_order():
+            for plugin_id in order:
                 registered = self.plugins[plugin_id]
                 missing = self.artifacts.missing(registered.plugin.spec.artifacts)
                 if missing:
@@ -176,34 +188,29 @@ class PluginHost:
                     self.artifacts,
                     self.events,
                 )
+                config = parsed_configs[plugin_id]
+                activated = False
                 try:
-                    await registered.plugin.activate(context, registered.config)
-                    missing_provides = set(registered.plugin.spec.provides) - self.services.keys()
+                    await registered.plugin.activate(context, config)
+                    missing_provides = set(registered.plugin.spec.provides) - set(context._provided)
                     if missing_provides:
                         raise RuntimeError(
                             f"plugin {plugin_id} did not provide: "
                             f"{', '.join(sorted(missing_provides))}"
                         )
-                except BaseException:
-                    try:
-                        await registered.plugin.deactivate()
-                    except BaseException as cleanup_error:
-                        self.events.emit(
-                            "bridge.plugin.cleanup-failed",
-                            plugin_id,
-                            {"error": str(cleanup_error)},
-                        )
-                    finally:
+                    activated = True
+                finally:
+                    if not activated:
                         context.close()
-                    raise
+                registered.config = config
                 registered.active = True
                 self._contexts[plugin_id] = context
                 self._activation_order.append(plugin_id)
                 self.events.emit("bridge.plugin.activated", plugin_id)
-        except BaseException:
+        except Exception:
             try:
                 await self.stop()
-            except BaseException as cleanup_error:
+            except Exception as cleanup_error:
                 self.events.emit(
                     "bridge.plugin.cleanup-failed",
                     "plugin-host",
@@ -212,18 +219,19 @@ class PluginHost:
             raise
 
     async def stop(self) -> None:
-        first_error: BaseException | None = None
-        for plugin_id in reversed(self._activation_order):
+        first_error: Exception | None = None
+        while self._activation_order:
+            plugin_id = self._activation_order.pop()
             registered = self.plugins[plugin_id]
+            context = self._contexts.pop(plugin_id)
             try:
                 await registered.plugin.deactivate()
-            except BaseException as exc:
+            except Exception as exc:
                 first_error = first_error or exc
             finally:
-                self._contexts[plugin_id].close()
+                context.close()
+                registered.config = None
                 registered.active = False
                 self.events.emit("bridge.plugin.deactivated", plugin_id)
-        self._activation_order.clear()
-        self._contexts.clear()
         if first_error is not None:
             raise first_error

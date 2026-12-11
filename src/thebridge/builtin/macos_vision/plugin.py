@@ -2,21 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from dataclasses import dataclass
-from io import BytesIO
 from math import ceil, floor
 
-from PIL import Image
 from pydantic import BaseModel, ConfigDict
 from thebridge_core.contracts import Frame, Rect
 from thebridge_core.plugins import PluginContext, PluginSpec
 
-
-@dataclass(frozen=True, slots=True)
-class TextBox:
-    text: str
-    box: Rect
-    confidence: float
+from thebridge.vision import TextBox
 
 
 class MacosVisionOcr:
@@ -25,14 +17,17 @@ class MacosVisionOcr:
             raise RuntimeError("macOS Vision requires macOS")
         try:
             import objc
+            import Quartz
             import Vision
             from Foundation import NSData
         except ImportError as exc:
             raise RuntimeError("install macOS Vision with: uv sync --extra macos-vision") from exc
 
-        self._vision = Vision
         self._data = NSData
+        self._quartz = Quartz
+        self._vision = Vision
         self._autorelease_pool = objc.autorelease_pool
+        self._color_space = Quartz.CGColorSpaceCreateDeviceRGB()
         self._frame: Frame | None = None
         self._boxes: tuple[TextBox, ...] = ()
 
@@ -45,17 +40,35 @@ class MacosVisionOcr:
 
     def _read(self, frame: Frame) -> tuple[TextBox, ...]:
         with self._autorelease_pool():
-            buffer = BytesIO()
-            Image.fromarray(frame.image[:, :, ::-1]).save(buffer, format="PNG")
-            payload = buffer.getvalue()
-            data = self._data.dataWithBytes_length_(payload, len(payload))
+            # Pass raw 24-bit RGB directly into CoreGraphics to avoid per-frame PNG encoding.
+            raw_rgb = frame.image[:, :, ::-1].tobytes()
+            data = self._data.dataWithBytes_length_(raw_rgb, len(raw_rgb))
+            provider = self._quartz.CGDataProviderCreateWithCFData(data)
+            cg_image = self._quartz.CGImageCreate(
+                frame.width,
+                frame.height,
+                8,
+                24,
+                frame.width * 3,
+                self._color_space,
+                self._quartz.kCGBitmapByteOrderDefault | self._quartz.kCGImageAlphaNone,
+                provider,
+                None,
+                False,
+                self._quartz.kCGRenderingIntentDefault,
+            )
+            if cg_image is None:
+                raise RuntimeError("failed to create CGImage from frame")
+
             request = self._vision.VNRecognizeTextRequest.alloc().init()
             # Revision 3 misorients upright text beside the game's rotated border lettering.
             request.setRevision_(self._vision.VNRecognizeTextRequestRevision2)
             request.setRecognitionLanguages_(["zh-Hans", "en-US"])
             request.setRecognitionLevel_(self._vision.VNRequestTextRecognitionLevelAccurate)
             request.setUsesLanguageCorrection_(False)
-            handler = self._vision.VNImageRequestHandler.alloc().initWithData_options_(data, None)
+            handler = self._vision.VNImageRequestHandler.alloc().initWithCGImage_options_(
+                cg_image, None
+            )
             succeeded, error = handler.performRequests_error_([request], None)
             if not succeeded:
                 raise RuntimeError(f"macOS Vision text recognition failed: {error}")
@@ -95,15 +108,11 @@ class MacosVisionPlugin:
     )
     config_model = Config
 
-    def __init__(self) -> None:
-        self.ocr: MacosVisionOcr | None = None
-
-    async def activate(self, context: PluginContext, config: BaseModel) -> None:
-        self.ocr = MacosVisionOcr()
-        context.provide("vision.text@1", self.ocr)
+    async def activate(self, context: PluginContext, config: Config) -> None:
+        context.provide("vision.text@1", MacosVisionOcr())
 
     async def deactivate(self) -> None:
-        self.ocr = None
+        return None
 
 
 def create_plugin() -> MacosVisionPlugin:
@@ -114,6 +123,7 @@ if __name__ == "__main__":
     import argparse
 
     import numpy as np
+    from PIL import Image
 
     parser = argparse.ArgumentParser(description="Check macOS Vision OCR against a screenshot")
     parser.add_argument("image")

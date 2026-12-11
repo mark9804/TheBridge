@@ -24,6 +24,9 @@ class Event(BaseModel):
 
 class EventBus:
     def __init__(self, history_size: int = 1000) -> None:
+        if history_size < 1:
+            raise ValueError("history_size must be at least 1")
+        self._history_size = history_size
         self._ids = count(1)
         self._history: deque[Event] = deque(maxlen=history_size)
         self._subscribers: set[asyncio.Queue[Event]] = set()
@@ -55,7 +58,7 @@ class EventBus:
 
     @asynccontextmanager
     async def subscribe(self, after: int = 0) -> AsyncIterator[asyncio.Queue[Event]]:
-        queue: asyncio.Queue[Event] = asyncio.Queue(maxsize=self._history.maxlen or 0)
+        queue: asyncio.Queue[Event] = asyncio.Queue(maxsize=self._history_size)
         for event in self.snapshot(after):
             queue.put_nowait(event)
         self._subscribers.add(queue)

@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from typing import Literal, Protocol, Self
+from typing import TYPE_CHECKING, Literal, Protocol, Self
 from uuid import uuid4
 
 from PIL import Image
@@ -14,6 +14,10 @@ from thebridge_core.events import EventBus
 from thebridge_core.plugins import PluginContext, PluginSpec
 
 from thebridge.builtin.azurlane_cn.battlefield import Cell, Enemy, Mobility
+
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
 
 
 class CellBox(BaseModel):
@@ -43,6 +47,7 @@ class BoardObservation(BaseModel):
     @field_validator("active_fleet", mode="before")
     @classmethod
     def validate_fleet_type(cls, value: object) -> object:
+        # Pydantic strict mode still accepts JSON booleans for Literal[1, 2].
         if type(value) is not int:
             raise ValueError("active_fleet must be an integer")
         return value
@@ -72,6 +77,10 @@ class MapObserver(Protocol):
     async def observe(self, frame: Frame) -> BoardObservation: ...
 
 
+def _save_bgr_png(image: NDArray[np.uint8], path: Path) -> None:
+    Image.fromarray(image[:, :, ::-1]).save(path)
+
+
 class LocalMapObserver:
     def __init__(self, directory: Path, events: EventBus) -> None:
         self.directory = directory
@@ -79,10 +88,17 @@ class LocalMapObserver:
         self._frame: Frame | None = None
         self._requests: dict[int, Path] = {}
         self._responses: dict[int, BoardObservation] = {}
+        self._initialized = False
         self.schema_path = directory / "observation.schema.json"
+
+    def _ensure_initialized(self) -> None:
+        if self._initialized:
+            return
+        self.directory.mkdir(parents=True, exist_ok=True)
         self.schema_path.write_text(
             json.dumps(BoardObservation.model_json_schema(), indent=2), encoding="utf-8"
         )
+        self._initialized = True
 
     async def observe(self, frame: Frame) -> BoardObservation:
         if frame is not self._frame:
@@ -92,12 +108,13 @@ class LocalMapObserver:
         if frame.id in self._responses:
             return self._responses[frame.id].validate_frame(frame)
         if frame.id not in self._requests:
+            self._ensure_initialized()
             directory = self.directory / f"{frame.id:06d}"
             directory.mkdir(parents=True, exist_ok=False)
             image_path = directory / "frame.png"
             response_path = directory / "response.json"
             request_path = directory / "request.json"
-            Image.fromarray(frame.image[:, :, ::-1]).save(image_path)
+            await asyncio.to_thread(_save_bgr_png, frame.image, image_path)
             request = {
                 "frame_id": frame.id,
                 "width": frame.width,
@@ -146,12 +163,10 @@ class LocalMapObserverPlugin:
     )
     config_model = Config
 
-    async def activate(self, context: PluginContext, config: BaseModel) -> None:
-        parsed = Config.model_validate(config)
+    async def activate(self, context: PluginContext, config: Config) -> None:
         cache_root = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-        root = parsed.request_dir or cache_root / "thebridge" / "map-input"
+        root = config.request_dir or cache_root / "thebridge" / "map-input"
         directory = root.expanduser().resolve() / uuid4().hex
-        directory.mkdir(parents=True, exist_ok=False)
         context.provide("azurlane-cn.map-observer@1", LocalMapObserver(directory, context.events))
 
     async def deactivate(self) -> None:
@@ -206,18 +221,24 @@ async def check_map_observation() -> None:
         else:
             raise AssertionError("invalid map observation must be rejected")
     with TemporaryDirectory(prefix="thebridge-map-check-") as temporary:
+        session_dir = Path(temporary) / "session"
         events = EventBus()
-        observer = LocalMapObserver(Path(temporary), events)
-        pending = asyncio.create_task(observer.observe(frame))
-        await asyncio.sleep(0)
-        assert not pending.done()
-        request = events.snapshot()[0].payload
-        assert request["frame_id"] == 7
-        assert json.loads(Path(request["schema_path"]).read_text())["title"] == "BoardObservation"
-        with Image.open(request["image_path"]) as image:
-            assert image.size == (30, 20)
-        Path(request["response_path"]).write_text(json.dumps(data), encoding="utf-8")
-        assert await pending == parsed
+        observer = LocalMapObserver(session_dir, events)
+        assert not session_dir.exists()
+        assert not observer.schema_path.exists()
+        async with events.subscribe() as queue:
+            pending = asyncio.create_task(observer.observe(frame))
+            event = await asyncio.wait_for(queue.get(), timeout=2)
+            assert not pending.done()
+            request = event.payload
+            assert request["frame_id"] == 7
+            assert json.loads(Path(request["schema_path"]).read_text())["title"] == (
+                "BoardObservation"
+            )
+            with Image.open(request["image_path"]) as image:
+                assert image.size == (30, 20)
+            Path(request["response_path"]).write_text(json.dumps(data), encoding="utf-8")
+            assert await pending == parsed
         assert await observer.observe(frame) == parsed
         try:
             await observer.observe(Frame(frame.id, np.ones_like(frame.image)))

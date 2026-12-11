@@ -17,7 +17,8 @@ parameters:
       absent: ['是否确定跳过']
     story.reward-continue:
       pattern: '^点击继续$'
-      require: ['^获得道[具县]$', '^心智魔方$']
+      require: ['^获得道[具县]$']
+      absent: ['特装原型', '蓝图', '科研']
     story.returned:
       pattern: '^已完成阶段[:：]\d+/\d+(?:已领取)?$'
       require: ['剧情$']

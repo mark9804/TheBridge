@@ -1,26 +1,39 @@
 from __future__ import annotations
 
-from functools import partial
+from collections.abc import Callable, Mapping
 from importlib.resources import files
+from typing import Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict
+from thebridge_core.contracts import LocatorService
 from thebridge_core.dsl import parse_task
 from thebridge_core.plugins import PluginContext, PluginSpec
 
-from .commission import PriorityRule, select_commission
+from .campaign import create_campaign_locator
+from .event_locator import create_event_locator
+from .exercise_locator import create_exercise_locator
+from .opsi_locator import create_opsi_locator
+from .story_locator import create_story_locator
 
 
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    commission_priority: tuple[PriorityRule, ...] | None = None
 
+class _LocatorFactory:
+    def __init__(
+        self,
+        builder: Callable[[Mapping[str, object], Mapping[str, Any]], LocatorService],
+    ) -> None:
+        self._builder = builder
 
-class TaskParameters(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    commission_priority: tuple[PriorityRule, ...]
+    def create(
+        self,
+        parameters: Mapping[str, object],
+        services: Mapping[str, Any],
+    ) -> LocatorService:
+        return self._builder(parameters, services)
 
 
 class AzurLaneCnPlugin:
@@ -28,27 +41,61 @@ class AzurLaneCnPlugin:
         id="builtin.azurlane-cn",
         version="0.1.0",
         api=1,
-        provides=("azurlane-cn.commission-selector@1",),
+        requires=(),
+        provides=(
+            "azurlane-cn.campaign-locator@1",
+            "azurlane-cn.exercise-locator@1",
+            "azurlane-cn.opsi-locator@1",
+            "azurlane-cn.event-locator@1",
+            "azurlane-cn.story-locator@1",
+        ),
     )
     config_model = Config
 
     async def activate(self, context: PluginContext, config: Config) -> None:
-        task_file = files(__package__).joinpath("tasks/commission.yaml")
-        task = parse_task(yaml.safe_load(task_file.read_text(encoding="utf-8")))
-        parameters = TaskParameters.model_validate(task.parameters)
-        priority = (
-            config.commission_priority
-            if config.commission_priority is not None
-            else parameters.commission_priority
+        del config
+        context.provide(
+            "azurlane-cn.campaign-locator@1",
+            _LocatorFactory(
+                lambda params, services: create_campaign_locator(params, services["vision.text@1"])
+            ),
         )
         context.provide(
-            "azurlane-cn.commission-selector@1",
-            partial(select_commission, priority=priority),
+            "azurlane-cn.exercise-locator@1",
+            _LocatorFactory(
+                lambda params, services: create_exercise_locator(params, services["vision.text@1"])
+            ),
         )
-        context.register_task(task)
+        context.provide(
+            "azurlane-cn.opsi-locator@1",
+            _LocatorFactory(
+                lambda params, services: create_opsi_locator(
+                    params, services["vision.text@1"], context.events
+                )
+            ),
+        )
+        context.provide(
+            "azurlane-cn.event-locator@1",
+            _LocatorFactory(
+                lambda params, services: create_event_locator(
+                    params,
+                    services["vision.text@1"],
+                    services["azurlane-cn.map-observer@1"],
+                    context.events,
+                )
+            ),
+        )
+        context.provide(
+            "azurlane-cn.story-locator@1",
+            _LocatorFactory(
+                lambda params, services: create_story_locator(
+                    params, services["vision.text@1"], context.events
+                )
+            ),
+        )
         task_directory = files(__package__).joinpath("tasks")
         for task_file in sorted(task_directory.iterdir(), key=lambda item: item.name):
-            if task_file.name.endswith(".yaml") and task_file.name != "commission.yaml":
+            if task_file.name.endswith(".yaml"):
                 context.register_task(
                     parse_task(yaml.safe_load(task_file.read_text(encoding="utf-8")))
                 )

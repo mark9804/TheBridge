@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from collections.abc import Mapping
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from thebridge_core.contracts import Frame, Match, Rect
 from thebridge_core.plugins import PluginContext, PluginSpec
+
+from thebridge.vision import TextBox, TextOcrService
 
 
 class TextRule(BaseModel):
@@ -19,20 +21,27 @@ class TextRule(BaseModel):
     offset: tuple[float, float] = (0.0, 0.0)
 
 
+_RULES_ADAPTER = TypeAdapter(dict[str, TextRule])
+
+
+def parse_text_rules(raw: object) -> dict[str, TextRule]:
+    if raw is None:
+        return {}
+    return _RULES_ADAPTER.validate_python(raw)
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    rules: dict[str, TextRule] = Field(default_factory=dict)
-
 
 class TextLocator:
-    def __init__(self, ocr: Any, rules: dict[str, TextRule]) -> None:
+    def __init__(self, ocr: TextOcrService, rules: dict[str, TextRule]) -> None:
         self.ocr = ocr
         self.rules = rules
         self._frame: Frame | None = None
-        self._texts: tuple[tuple[Any, str], ...] = ()
+        self._texts: tuple[tuple[TextBox, str], ...] = ()
 
-    async def read_texts(self, frame: Frame) -> tuple[tuple[Any, str], ...]:
+    async def read_texts(self, frame: Frame) -> tuple[tuple[TextBox, str], ...]:
         if self._frame is not frame:
             boxes = await self.ocr.read(frame)
             self._texts = tuple((box, re.sub(r"\s+", "", box.text)) for box in boxes)
@@ -74,6 +83,18 @@ class TextLocator:
         return Match(frame.id, Rect(left, top, right, bottom), selected.confidence)
 
 
+class TextLocatorFactory:
+    def __init__(self, ocr: TextOcrService) -> None:
+        self.ocr = ocr
+
+    def create(
+        self,
+        parameters: Mapping[str, object],
+        services: Mapping[str, object],
+    ) -> TextLocator:
+        return TextLocator(self.ocr, parse_text_rules(parameters.get("locators", {})))
+
+
 class TextLocatorPlugin:
     spec = PluginSpec(
         id="builtin.text-locator",
@@ -83,12 +104,8 @@ class TextLocatorPlugin:
     )
     config_model = Config
 
-    async def activate(self, context: PluginContext, config: BaseModel) -> None:
-        parsed = Config.model_validate(config)
-        context.provide(
-            "vision.locator@1",
-            TextLocator(context.require("vision.text@1"), parsed.rules),
-        )
+    async def activate(self, context: PluginContext, config: Config) -> None:
+        context.provide("vision.locator@1", TextLocatorFactory(context.require("vision.text@1")))
 
     async def deactivate(self) -> None:
         return None
@@ -98,12 +115,8 @@ def create_plugin() -> TextLocatorPlugin:
     return TextLocatorPlugin()
 
 
-if __name__ == "__main__":
-    import asyncio
-
+async def check_text_locator() -> None:
     import numpy as np
-
-    from thebridge.builtin.macos_vision.plugin import TextBox
 
     class FakeOcr:
         calls = 0
@@ -117,33 +130,35 @@ if __name__ == "__main__":
                 TextBox("前往", Rect(70, 61, 90, 71), 0.9),
             )
 
-    async def check() -> None:
-        rules = Config.model_validate(
-            {
-                "rules": {
-                    "food": {"pattern": "^前往$", "anchor": "后宅", "require": ["任务"]},
-                    "second": {"pattern": "前往", "index": 1},
-                    "blocked": {"pattern": "前往", "absent": ["任务"]},
-                    "missing": {"pattern": "前往", "require": ["不存在"]},
-                    "shifted": {"pattern": "前往", "index": 1, "offset": [1, -3]},
-                    "outside": {"pattern": "前往", "index": 1, "offset": [0, -8]},
-                }
-            }
-        ).rules
-        ocr = FakeOcr()
-        locator = TextLocator(ocr, rules)
-        frame = Frame(1, np.zeros((100, 100, 3), dtype=np.uint8))
-        food = await locator.locate(frame, "food")
-        assert food is not None and food.box == Rect(70, 61, 90, 71)
-        assert await locator.locate(frame, "second") == food
-        assert await locator.locate(frame, "blocked") is None
-        assert await locator.locate(frame, "missing") is None
-        shifted = await locator.locate(frame, "shifted")
-        assert shifted is not None and shifted.box == Rect(80, 31, 100, 41)
-        assert await locator.locate(frame, "outside") is None
-        assert ocr.calls == 1
-        await locator.locate(Frame(1, frame.image), "food")
-        assert ocr.calls == 2
-        print("Text locator check passed")
+    assert parse_text_rules(None) == {}
+    parameters: dict[str, object] = {
+        "locators": {
+            "food": {"pattern": "^前往$", "anchor": "后宅", "require": ["任务"]},
+            "second": {"pattern": "前往", "index": 1},
+            "blocked": {"pattern": "前往", "absent": ["任务"]},
+            "missing": {"pattern": "前往", "require": ["不存在"]},
+            "shifted": {"pattern": "前往", "index": 1, "offset": [1, -3]},
+            "outside": {"pattern": "前往", "index": 1, "offset": [0, -8]},
+        }
+    }
+    ocr = FakeOcr()
+    locator = TextLocatorFactory(ocr).create(parameters, {})
+    frame = Frame(1, np.zeros((100, 100, 3), dtype=np.uint8))
+    food = await locator.locate(frame, "food")
+    assert food is not None and food.box == Rect(70, 61, 90, 71)
+    assert await locator.locate(frame, "second") == food
+    assert await locator.locate(frame, "blocked") is None
+    assert await locator.locate(frame, "missing") is None
+    shifted = await locator.locate(frame, "shifted")
+    assert shifted is not None and shifted.box == Rect(80, 31, 100, 41)
+    assert await locator.locate(frame, "outside") is None
+    assert ocr.calls == 1
+    await locator.locate(Frame(1, frame.image), "food")
+    assert ocr.calls == 2
 
-    asyncio.run(check())
+
+if __name__ == "__main__":
+    import asyncio
+
+    asyncio.run(check_text_locator())
+    print("Text locator check passed")

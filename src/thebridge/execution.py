@@ -5,6 +5,8 @@ from collections.abc import Sequence
 from contextlib import ExitStack, suppress
 from pathlib import Path
 
+import numpy as np
+from numpy.typing import NDArray
 from PIL import Image
 from pydantic import TypeAdapter
 from thebridge_core.artifacts import ArtifactStore
@@ -14,9 +16,22 @@ from thebridge_core.events import Event, EventBus
 from thebridge_core.plugins import PluginHost
 from thebridge_core.runner import RunResult, StateRunner
 
-from thebridge.builtin.android_adb.plugin import AdbDevice
+from thebridge.vision import AppRestartableDevice
 
-DEFAULT_PLUGINS = ("builtin.android-adb", "builtin.macos-vision", "builtin.text-locator")
+DEFAULT_PLUGINS = (
+    "builtin.android-adb",
+    "builtin.macos-vision",
+    "builtin.text-locator",
+    "builtin.azurlane-cn",
+    "builtin.azurlane-map-input",
+)
+
+_PLUGIN_CONFIGS_ADAPTER = TypeAdapter(dict[str, dict[str, object]])
+_TASK_PARAMS_ADAPTER = TypeAdapter(dict[str, object])
+
+
+def _save_bgr_png(image: NDArray[np.uint8], path: Path) -> None:
+    Image.fromarray(image[:, :, ::-1]).save(path)
 
 
 class RecordingDevice:
@@ -28,7 +43,7 @@ class RecordingDevice:
     async def screenshot(self) -> Frame:
         frame = await self.device.screenshot()
         path = self.directory / f"{frame.id:06d}.png"
-        Image.fromarray(frame.image[:, :, ::-1]).save(path)
+        await asyncio.to_thread(_save_bgr_png, frame.image, path)
         self.events.emit(
             "bridge.frame.captured",
             "trace",
@@ -51,6 +66,7 @@ async def run_task(
     *,
     serial: str | None = None,
     config_path: Path | None = None,
+    params_path: Path | None = None,
     timeout_seconds: float = 180,
     trace_dir: Path | None = None,
     plugins: Sequence[str] = DEFAULT_PLUGINS,
@@ -59,17 +75,21 @@ async def run_task(
     if timeout_seconds <= 0:
         raise ValueError("timeout must be positive")
     task = load_task(path)
-    config_type = TypeAdapter(dict[str, dict[str, object]])
-    configs = config_type.validate_python(task.parameters.get("plugins", {}))
+
+    configs: dict[str, dict[str, object]] = {}
     if config_path is not None:
-        overrides = config_type.validate_json(config_path.read_text("utf-8"))
-        for plugin_id, values in overrides.items():
-            configs[plugin_id] = configs.get(plugin_id, {}) | values
-    configs.setdefault("builtin.text-locator", {}).setdefault(
-        "rules", task.parameters.get("locators", {})
-    )
+        configs = _PLUGIN_CONFIGS_ADAPTER.validate_json(config_path.read_text("utf-8"))
     if serial is not None:
         configs.setdefault("builtin.android-adb", {})["serial"] = serial
+
+    task_params: dict[str, object] = dict(task.parameters)
+    if params_path is not None:
+        overrides = _TASK_PARAMS_ADAPTER.validate_json(params_path.read_text("utf-8"))
+        base_locators = task_params.get("locators")
+        override_locators = overrides.get("locators")
+        task_params |= overrides
+        if isinstance(base_locators, dict) and isinstance(override_locators, dict):
+            task_params["locators"] = base_locators | override_locators
 
     events = EventBus()
     artifacts = ArtifactStore()
@@ -100,7 +120,8 @@ async def run_task(
             reporter = asyncio.create_task(report_events())
             try:
                 await host.start(set(plugins))
-                missing_services = set(task.requires) - host.services.keys()
+                required_services = set(task.requires) | {"android.device@1", task.locator}
+                missing_services = required_services - host.services.keys()
                 if missing_services:
                     raise RuntimeError(
                         f"missing task services: {', '.join(sorted(missing_services))}"
@@ -110,14 +131,13 @@ async def run_task(
                     raise RuntimeError(f"missing task artifacts: {', '.join(missing_artifacts)}")
                 device = host.services["android.device@1"]
                 if restart_app is not None:
-                    if not isinstance(device, AdbDevice):
-                        raise RuntimeError("--restart-app requires the builtin Android ADB device")
+                    if not isinstance(device, AppRestartableDevice):
+                        raise RuntimeError("--restart-app requires a device supporting app restart")
                     await device.restart_app(restart_app)
                 if trace_dir is not None:
                     device = RecordingDevice(device, trace_dir, events)
-                return await StateRunner(events).run(
-                    task, device, host.services["vision.locator@1"], timeout_seconds
-                )
+                locator = host.services[task.locator].create(task_params, host.services)
+                return await StateRunner(events).run(task, device, locator, timeout_seconds)
             finally:
                 try:
                     await host.stop()

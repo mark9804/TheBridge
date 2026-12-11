@@ -1,28 +1,36 @@
 from __future__ import annotations
 
+import asyncio
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from thebridge_core.contracts import Frame, Match
 from thebridge_core.events import EventBus
-from thebridge_core.plugins import PluginContext, PluginSpec
 
 from thebridge.builtin.text_locator.plugin import TextLocator, TextRule
+from thebridge.vision import TextOcrService
 
 from .battlefield import Cell, select_target
+from .common import split_parameters, unique_match
 from .map_observation import BoardObservation, MapObserver
 
 
-class Config(BaseModel):
+class EventConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    stage: str | None = Field(default=None, pattern=r"^(T[1-6]|SP)$")
+    stage: str = Field(pattern=r"^(T[1-6]|SP)$")
     policy: Literal["clear_all", "boss_first"] = "clear_all"
     mob_fleet: Literal[1, 2] = 1
     boss_fleet: Literal[1, 2] = 2
-    rules: dict[str, TextRule] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def distinct_fleets(self) -> EventConfig:
+        if self.mob_fleet == self.boss_fleet:
+            raise ValueError("Mob and boss fleets must be distinct")
+        return self
 
 
 @dataclass(frozen=True)
@@ -38,12 +46,15 @@ class PendingAction:
 class EventLocator(TextLocator):
     """Keep activity-specific state while the DSL owns all device input."""
 
-    def __init__(self, ocr: Any, observer: MapObserver, config: Config, events: EventBus) -> None:
-        super().__init__(ocr, config.rules)
-        if config.stage is None:
-            raise ValueError("Event configuration requires stage")
-        if config.mob_fleet == config.boss_fleet:
-            raise ValueError("Mob and boss fleets must be distinct")
+    def __init__(
+        self,
+        ocr: TextOcrService,
+        rules: dict[str, TextRule],
+        observer: MapObserver,
+        config: EventConfig,
+        events: EventBus,
+    ) -> None:
+        super().__init__(ocr, rules)
         self.config = config
         self.observer = observer
         self.events = events
@@ -58,10 +69,7 @@ class EventLocator(TextLocator):
 
     async def _text_match(self, frame: Frame, pattern: str) -> Match | None:
         candidates = [box for box, text in await self.read_texts(frame) if re.search(pattern, text)]
-        if len(candidates) != 1:
-            return None
-        box = candidates[0]
-        return Match(frame.id, box.box, box.confidence)
+        return unique_match(frame, candidates)
 
     async def _selection_page(self, frame: Frame) -> Match | None:
         texts = await self.read_texts(frame)
@@ -75,18 +83,18 @@ class EventLocator(TextLocator):
         return await self._text_match(frame, self.stage_pattern.pattern)
 
     async def _board_for(self, frame: Frame) -> BoardObservation:
-        if self._board_frame is not frame:
-            board = (await self.observer.observe(frame)).validate_frame(frame)
-            fleets = {
-                int(match.group(1))
-                for _, text in await self.read_texts(frame)
-                if (match := re.match(r"FLEET[.:：]?([12])", text, re.I))
-            }
-            if fleets and fleets != {board.active_fleet}:
-                raise ValueError("Map observation fleet disagrees with the current FLEET label")
-            self._board_frame, self._board = frame, board
-        assert self._board is not None
-        return self._board
+        if self._board_frame is frame and self._board is not None:
+            return self._board
+        board = (await self.observer.observe(frame)).validate_frame(frame)
+        fleets = {
+            int(match.group(1))
+            for _, text in await self.read_texts(frame)
+            if (match := re.match(r"FLEET[.:：]?([12])", text, re.I))
+        }
+        if fleets and fleets != {board.active_fleet}:
+            raise ValueError("Map observation fleet disagrees with the current FLEET label")
+        self._board_frame, self._board = frame, board
+        return board
 
     async def _map_action(self, frame: Frame) -> Match | None:
         if self.pending is not None or await self.locate(frame, "event.map") is None:
@@ -121,11 +129,10 @@ class EventLocator(TextLocator):
             allowed_cells=None if board.allowed_cells is None else set(board.allowed_cells),
             policy=self.config.policy,
         )
-        if selection.stop_reason is not None:
+        if selection.stop_reason is not None or selection.target is None:
             raise RuntimeError(
                 f"Map needs another observation or manual action: {selection.stop_reason}"
             )
-        assert selection.target is not None
         if pursue_boss and not selection.target.boss:
             # A blocking guard is a mob-fleet job; retry the boss route after that battle.
             self.clear_blocker = True
@@ -151,7 +158,7 @@ class EventLocator(TextLocator):
     def _emit_decision(self, frame: Frame, kind: str, **payload: object) -> None:
         self.events.emit(
             "bridge.event.map-decision",
-            "builtin.azurlane-event",
+            "builtin.azurlane-cn",
             {"frame_id": frame.id, "kind": kind, "policy": self.config.policy, **payload},
         )
 
@@ -210,8 +217,11 @@ class EventLocator(TextLocator):
                     for _, text in await self.read_texts(frame)
                     if (found := re.search(r"今日次数[:：](\d+)/\d+", text))
                 ]
-                if counts != [1]:
-                    raise RuntimeError("SP attempt count is exhausted or not uniquely recognized")
+                if len(counts) != 1:
+                    # Wait for the next frame if SP remaining attempts were missed by OCR.
+                    return None
+                if counts[0] == 0:
+                    raise RuntimeError("SP attempt count is exhausted")
             return match
         if locator_id == "event.briefing-go":
             if await self._text_match(frame, self.stage_pattern.pattern) is None:
@@ -234,7 +244,7 @@ class EventLocator(TextLocator):
             if not self._blocked_reported:
                 self.events.emit(
                     "bridge.event.input-required",
-                    "builtin.azurlane-event",
+                    "builtin.azurlane-cn",
                     {
                         "reason": "SP fleet entry needs a populated visual sample"
                         if self.config.stage == "SP"
@@ -284,32 +294,15 @@ class EventLocator(TextLocator):
         raise KeyError(locator_id)
 
 
-class EventPlugin:
-    spec = PluginSpec(
-        id="builtin.azurlane-event",
-        version="0.1.0",
-        requires=("vision.text@1", "azurlane-cn.map-observer@1"),
-        provides=("vision.locator@1",),
-    )
-    config_model = Config
-
-    async def activate(self, context: PluginContext, config: BaseModel) -> None:
-        context.provide(
-            "vision.locator@1",
-            EventLocator(
-                context.require("vision.text@1"),
-                context.require("azurlane-cn.map-observer@1"),
-                Config.model_validate(config),
-                context.events,
-            ),
-        )
-
-    async def deactivate(self) -> None:
-        return None
-
-
-def create_plugin() -> EventPlugin:
-    return EventPlugin()
+def create_event_locator(
+    parameters: Mapping[str, object],
+    ocr: TextOcrService,
+    observer: MapObserver,
+    events: EventBus,
+) -> EventLocator:
+    rules, options = split_parameters(parameters)
+    config = EventConfig.model_validate(options)
+    return EventLocator(ocr, rules, observer, config, events)
 
 
 async def check_event() -> None:
@@ -320,13 +313,12 @@ async def check_event() -> None:
     from thebridge_core.dsl import load_task
     from thebridge_core.runner import StateRunner
 
-    from thebridge.builtin.macos_vision.plugin import TextBox
+    from thebridge.vision import TextBox
 
     from .battlefield import Enemy
     from .map_observation import CellBox
 
     task = load_task(Path(__file__).with_name("tasks") / "event-stage.yaml")
-    rules = Config.model_validate(task.parameters["plugins"]["builtin.azurlane-event"]).rules
     pixels = np.zeros((60, 80, 3), dtype=np.uint8)
     map1, map2 = ("迎击", "切换", "FLEET.1"), ("迎击", "切换", "FLEET.2")
     ready = ("出击", "编队", "击破敌方舰队")
@@ -339,26 +331,26 @@ async def check_event() -> None:
             self.index, self.backs = 0, 0
             self.taps = []
 
-        async def screenshot(self):
+        async def screenshot(self) -> Frame:
             assert self.index < len(self.screens), "event flow requested an unexpected frame"
             self.index += 1
             return Frame(self.index, pixels)
 
-        async def tap(self, point):
+        async def tap(self, point: object) -> None:
             self.taps.append((self.index, point))
 
-        async def back(self):
+        async def back(self) -> None:
             self.backs += 1
 
-        async def read(self, frame):
+        async def read(self, frame: Frame) -> tuple[TextBox, ...]:
             return tuple(
                 TextBox(text, Rect(1, 1, 8, 8), 1.0) for text in self.screens[frame.id - 1]
             )
 
-        async def observe(self, frame):
+        async def observe(self, frame: Frame) -> BoardObservation:
             return self.boards[frame.id]
 
-    def board(frame_id, **changes):
+    def board(frame_id: int, **changes: object) -> BoardObservation:
         cells = tuple((x, y) for x in range(3) for y in range(2))
         return BoardObservation(
             **dict(
@@ -380,11 +372,10 @@ async def check_event() -> None:
             | changes
         )
 
-    def case(screens, boards, *, stage="T1", policy="clear_all"):
+    def case(screens, boards, *, stage: str = "T1", policy: str = "clear_all"):
         replay = Replay(screens, boards)
-        locator = EventLocator(
-            replay, replay, Config(stage=stage, policy=policy, rules=rules), EventBus()
-        )
+        params = dict(task.parameters) | {"stage": stage, "policy": policy}
+        locator = create_event_locator(params, replay, replay, EventBus())
         return locator, replay
 
     # Movement and delayed fleet switching must finish before another action is chosen.
@@ -441,6 +432,22 @@ async def check_event() -> None:
             assert await locator.locate(Frame(5, pixels), "event.map-action") is not None
             assert locator.pending.kind == "switch" and locator.pending.fleet == 2
 
+    # SP stage-select waits on missing OCR count, matches 1/1, and errors on 0/1.
+    sp_screens = [
+        ("出击", "SP虚实之界"),
+        ("出击", "SP虚实之界", "今日次数：1/1"),
+        ("出击", "SP虚实之界", "今日次数：0/1"),
+    ]
+    sp_locator, _ = case(sp_screens, {}, stage="SP")
+    assert await sp_locator.locate(Frame(1, pixels), "event.stage-select") is None
+    assert await sp_locator.locate(Frame(2, pixels), "event.stage-select") is not None
+    try:
+        await sp_locator.locate(Frame(3, pixels), "event.stage-select")
+    except RuntimeError as exc:
+        assert "exhausted" in str(exc)
+    else:
+        raise AssertionError("exhausted SP attempts must stop the run")
+
     locator, _ = case([victory, selection], {})
     assert await locator.locate(Frame(1, pixels), "event.victory") is not None
     assert not locator.boss_won
@@ -461,3 +468,7 @@ async def check_event() -> None:
         raise AssertionError("stale map observations must not produce input")
     assert replay.taps == [] and replay.backs == 0
     print("Event locator check passed")
+
+
+if __name__ == "__main__":
+    asyncio.run(check_event())

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 from PIL import Image
 from thebridge_core.contracts import Frame, Rect
+
+from thebridge.vision import TextBox, TextOcrService
 
 STORY_CODE = re.compile(r"(?:EP(?:S|\d+)|EX)-\d+", re.I)
 
@@ -22,7 +24,7 @@ class StoryNode:
     gold_fraction: float
 
 
-def parse_story_progress(texts: Sequence[tuple[Any, str]]) -> tuple[int, int] | None:
+def parse_story_progress(texts: Sequence[tuple[TextBox, str]]) -> tuple[int, int] | None:
     counts = []
     for _, text in texts:
         match = re.fullmatch(r"已完成阶段[:：](\d+)/(\d+)(?:已领取)?", text)
@@ -35,7 +37,9 @@ def parse_story_progress(texts: Sequence[tuple[Any, str]]) -> tuple[int, int] | 
 
 
 async def read_story_progress(
-    frame: Frame, texts: Sequence[tuple[Any, str]], ocr: Any
+    frame: Frame,
+    texts: Sequence[tuple[TextBox, str]],
+    ocr: TextOcrService,
 ) -> tuple[int, int] | None:
     anchors = [item.box for item, text in texts if "已完成阶段" in text]
     if len(anchors) != 1:
@@ -56,8 +60,13 @@ async def read_story_progress(
     return (completed, total) if 0 <= completed <= total and total > 0 else None
 
 
-def find_story_nodes(frame: Frame, texts: Sequence[tuple[Any, str]]) -> tuple[StoryNode, ...]:
-    if parse_story_progress(texts) is None:
+def find_story_nodes(
+    frame: Frame,
+    texts: Sequence[tuple[TextBox, str]],
+    *,
+    progress: tuple[int, int] | None = None,
+) -> tuple[StoryNode, ...]:
+    if progress is None and parse_story_progress(texts) is None:
         return ()
     anchors = [box.box for box, text in texts if re.search(r"STOR|TORY", text, re.I)]
     nodes = []
@@ -104,8 +113,6 @@ def find_story_nodes(frame: Frame, texts: Sequence[tuple[Any, str]]) -> tuple[St
 
 
 def check_story_nodes() -> None:
-    from thebridge.builtin.macos_vision.plugin import TextBox
-
     def text(value: str, box: Rect) -> tuple[TextBox, str]:
         return TextBox(value, box, 1.0), value
 
@@ -141,6 +148,11 @@ def check_story_nodes() -> None:
         assert [node.label for node in nodes if not node.completed and not node.locked] == [
             "-2滚动标题"
         ]
+        # Explicit cropped progress works even when full-frame progress OCR is garbled.
+        garbled = [text("已完成阶段：27/26", rect(800, 560, 950, 580)), *texts[1:]]
+        assert find_story_nodes(frame, garbled) == ()
+        assert len(find_story_nodes(frame, garbled, progress=(7, 26))) == 3
+
         for locked_label in ("＞完成EP1-2", "完成EX-1"):
             marked_lock = texts[:-1] + [text(locked_label, texts[-1][0].box)]
             assert find_story_nodes(frame, marked_lock)[-1].locked
@@ -170,8 +182,6 @@ def check_story_nodes() -> None:
 
 
 async def check_story_progress_reader() -> None:
-    from thebridge.builtin.macos_vision.plugin import TextBox
-
     pixels = np.full((100, 300, 3), (20, 90, 180), dtype=np.uint8)
     frame = Frame(7, pixels)
     anchor = TextBox("已完成阶段：1/26", Rect(100, 60, 270, 80), 1.0)
@@ -193,3 +203,8 @@ async def check_story_progress_reader() -> None:
     assert await read_story_progress(frame, texts * 2, ocr) is None
     assert ocr.calls == 1
     print("Story progress crop checks passed")
+
+
+if __name__ == "__main__":
+    check_story_nodes()
+    asyncio.run(check_story_progress_reader())

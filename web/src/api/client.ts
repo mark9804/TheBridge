@@ -7,8 +7,6 @@ export interface PluginSummary {
   id: string
   version: string
   active: boolean
-  provides: string[]
-  requires: string[]
 }
 
 export interface TaskSummary {
@@ -25,8 +23,6 @@ export interface PublicEvent {
   ts: string
   kind: string
   source: string
-  run_id: string | null
-  payload: Record<string, unknown>
 }
 
 export async function getJson<T>(path: string): Promise<T> {

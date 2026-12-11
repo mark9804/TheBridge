@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import shutil
 from io import BytesIO
 
 import numpy as np
@@ -50,15 +49,12 @@ class AdbDevice:
             stdout, stderr = await asyncio.wait_for(
                 process.communicate(), timeout=self.timeout_seconds
             )
-        except TimeoutError as exc:
+        except (TimeoutError, asyncio.CancelledError) as exc:
             if process.returncode is None:
                 process.kill()
                 await process.wait()
-            raise AdbError(f"adb command timed out: {' '.join(command)}") from exc
-        except asyncio.CancelledError:
-            if process.returncode is None:
-                process.kill()
-                await process.wait()
+            if isinstance(exc, TimeoutError):
+                raise AdbError(f"adb command timed out: {' '.join(command)}") from exc
             raise
 
         if process.returncode:
@@ -126,29 +122,19 @@ class AndroidAdbPlugin:
     spec = PluginSpec(
         id="builtin.android-adb",
         version="0.1.0",
-        api=1,
         provides=("android.device@1",),
     )
     config_model = Config
 
-    def __init__(self) -> None:
-        self.device: AdbDevice | None = None
-
-    async def activate(self, context: PluginContext, config: BaseModel) -> None:
-        parsed = Config.model_validate(config)
-        adb_path = shutil.which(parsed.adb_path)
-        if adb_path is None:
-            raise AdbError(f"adb executable not found: {parsed.adb_path}")
-
-        device = AdbDevice(adb_path, parsed.serial, parsed.timeout_seconds)
+    async def activate(self, context: PluginContext, config: Config) -> None:
+        device = AdbDevice(config.adb_path, config.serial, config.timeout_seconds)
         state = (await device._run("get-state")).decode(errors="replace").strip()
         if state != "device":
             raise AdbError(f"adb device is not ready: {state or 'empty response'}")
-        self.device = device
         context.provide("android.device@1", device)
 
     async def deactivate(self) -> None:
-        self.device = None
+        return None
 
 
 def create_plugin() -> AndroidAdbPlugin:

@@ -13,11 +13,8 @@ class Opponent:
     def __post_init__(self) -> None:
         if self.index not in range(4):
             raise ValueError("opponent index must be between 0 and 3")
-        if any(
-            not isinstance(power, int) or power < 0
-            for power in (self.main_power, self.vanguard_power)
-        ):
-            raise ValueError("both fleet powers must be known non-negative integers")
+        if self.main_power < 0 or self.vanguard_power < 0:
+            raise ValueError("both fleet powers must be non-negative integers")
 
     @property
     def total_power(self) -> int:
@@ -36,7 +33,7 @@ def select_opponent(candidates: Sequence[Opponent], max_power: int) -> Opponent 
     )
 
 
-if __name__ == "__main__":
+def check_exercise() -> None:
     choices = (
         Opponent(0, 15000, 12000),
         Opponent(1, 14000, 12000),
@@ -56,3 +53,7 @@ if __name__ == "__main__":
         else:
             raise AssertionError("incomplete opponent observations must be rejected")
     print("Exercise policy check passed")
+
+
+if __name__ == "__main__":
+    check_exercise()

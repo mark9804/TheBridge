@@ -1,0 +1,146 @@
+version: 1
+id: azurlane-cn.opsi-daily
+title: 大世界日常分批领取与执行
+stage: draft
+locator: azurlane-cn.opsi-locator@1
+requires: [android.device@1, vision.text@1, azurlane-cn.opsi-locator@1]
+parameters:
+  exclude_patterns: ['仲裁机关']
+  empty_board_pattern: '当前没有任务可以接取'
+  submission_rules:
+    补给兑换·II: opsi.submit-supply
+    海域探索·I: opsi.submit-exploration
+  locators:
+    opsi.navigation:
+      pattern: '^(出击|大型作战|情报|任务总汇|返回海域|日常任务板)$'
+    opsi.home:
+      pattern: '^出击$'
+      require: ['^建造$']
+    opsi.sortie:
+      pattern: '^大型作战$'
+      require: ['^主线$']
+    opsi.sea-intel:
+      pattern: '^情报$'
+      require: ['^作战总览$']
+      absent: ['^任务总汇$', '合计获得奖励']
+    opsi.summary-page:
+      pattern: '^任务总汇$'
+      require: ['^主线历程$']
+      absent: ['是否提交以下物品', '^获得道[具县]$', '合计获得奖励']
+    opsi.summary-board:
+      pattern: '日常任务板$'
+      require: ['^任务总汇$']
+    opsi.world-return:
+      pattern: '^返回海域$'
+      require: ['^日常任务板$']
+    opsi.world-board:
+      pattern: '^日常任务板$'
+      require: ['^区域总览']
+    opsi.board-page:
+      pattern: '^日常任务板$'
+      absent: ['^区域总览', '^任务总汇$', '^返回海域$', '^进入海域']
+    opsi.enter:
+      pattern: '^进入海域'
+      require: ['^日常任务板$']
+      absent: ['仲裁机关']
+    opsi.arrival:
+      pattern: '合计获得奖励|^进入港口$|^情报$'
+      absent: ['^任务总汇$']
+    opsi.port-auto:
+      pattern: '自律寻敌$'
+      require: ['^进入港口$', '^情报$']
+      absent: ['合计获得奖励', '索敌中']
+    opsi.nonport:
+      pattern: '^情报$'
+      require: ['^作战总览$']
+      absent: ['^进入港口$', '合计获得奖励', '^任务总汇$']
+    opsi.reward:
+      pattern: '合计获得奖励'
+    opsi.reward-leave:
+      pattern: '^离开$'
+      require: ['合计获得奖励']
+    opsi.claim-modal:
+      pattern: '^是否提交以下物品[？?]$|^获得道[具县]$'
+    opsi.submit-supply:
+      pattern: '^确定$'
+      require: ['^是否提交以下物品[？?]$', '^作战补给凭证$', '^2000$']
+    opsi.submit-exploration:
+      pattern: '^确定$'
+      require: ['^是否提交以下物品[？?]$', '^特别兑[换換]凭证$', '^10$']
+    opsi.item-reward:
+      pattern: '^获得道[具县]$'
+    opsi.item-continue:
+      pattern: '^点击继续$'
+      require: ['^获得道[具县]$']
+entry: start
+states:
+  start:
+    expect: opsi.navigation
+    transitions:
+      - {locate: opsi.summary-page, action: observe, next: summary}
+      - {locate: opsi.board-page, action: observe, next: board}
+      - {locate: opsi.sea-intel, action: tap_match, next: summary}
+      - {locate: opsi.world-return, action: tap_match, next: sea}
+      - {locate: opsi.world-board, action: tap_match, next: board}
+      - {locate: opsi.home, action: tap_match, next: sortie}
+      - {locate: opsi.sortie, action: tap_match, next: sea}
+  sortie:
+    expect: opsi.sortie
+    transitions:
+      - {locate: opsi.sortie, action: tap_match, next: sea}
+  sea:
+    expect: opsi.sea-intel
+    transitions:
+      - {locate: opsi.sea-intel, action: tap_match, next: summary}
+  summary:
+    expect: opsi.summary-ready
+    transitions:
+      - {locate: opsi.claim, action: tap_match, next: claiming}
+      - {locate: opsi.next, action: tap_match, next: target}
+      - {locate: opsi.refill, action: tap_match, next: board}
+  claiming:
+    expect: opsi.claim-modal
+    transitions:
+      - {locate: opsi.exchange-confirm, action: tap_match, next: claim-reward}
+      - {locate: opsi.item-continue, action: tap_match, next: summary}
+  claim-reward:
+    expect: opsi.item-reward
+    transitions:
+      - {locate: opsi.item-continue, action: tap_match, next: summary}
+  target:
+    expect: opsi.enter
+    transitions:
+      - {locate: opsi.enter, action: tap_match, next: arrival}
+  arrival:
+    expect: opsi.arrival
+    transitions:
+      - {locate: opsi.reward-leave, action: tap_match, next: sea}
+      - {locate: opsi.port-auto, action: tap_match, next: running}
+      - {locate: opsi.nonport, action: observe, next: running}
+  running:
+    expect: opsi.reward
+    transitions:
+      - {locate: opsi.reward-leave, action: tap_match, next: sea}
+  board:
+    expect: opsi.board-page
+    transitions:
+      - {locate: opsi.completed, action: observe, next: completed}
+      - {locate: opsi.accept, action: tap_match, next: board-leave}
+      - {locate: opsi.board-verify-held, action: back, next: board-closed}
+      - {locate: opsi.board-unverified, action: observe, next: needs-board-confirmation}
+  board-leave:
+    expect: opsi.board-page
+    transitions:
+      - {locate: opsi.board-page, action: back, next: board-closed}
+  board-closed:
+    expect: opsi.navigation
+    transitions:
+      - {locate: opsi.summary-page, action: observe, next: summary}
+      - {locate: opsi.world-return, action: tap_match, next: sea}
+      - {locate: opsi.sea-intel, action: tap_match, next: summary}
+  needs-board-confirmation:
+    expect: opsi.board-unverified
+    terminal: true
+  completed:
+    expect: opsi.completed
+    terminal: true

@@ -1,0 +1,166 @@
+version: 1
+id: azurlane-cn.daily-commission
+title: 收取已完成军事委托并按优先级自动派遣
+stage: draft
+locator: azurlane-cn.commission-locator@1
+requires: [android.device@1, vision.text@1, azurlane-cn.commission-locator@1]
+parameters:
+  priority:
+    - night_long
+    - gem
+    - cognitive_chip
+    - oil
+    - cube
+    - shortest
+  exclude_patterns: ['自主训练']
+  locators:
+    commission.entry:
+      pattern: '^出击$|^军事委托$|委托成功|^获得道.?$|^可派出舰队$|^队伍需求$|^我知道了$'
+    commission.home-open:
+      pattern: '手册$'
+      require: ['^出击$', '^建造$']
+      absent: ['^海军食堂$']
+      offset: [-0.6, 3.8]
+    commission.home:
+      pattern: '^出击$'
+      require: ['^建造$']
+      absent: ['^海军食堂$', '^我知道了$']
+    commission.panel-or-reward:
+      pattern: '^军事委托$|委托成功|^获得道.?$|^我知道了$|^可派出舰队$|^出击$'
+    commission.notice-ok:
+      pattern: '^我知道了$'
+    commission.reward-continue:
+      pattern: '^点击继续$'
+      require: ['获得道.?']
+    commission.exp-continue:
+      pattern: '委托成功'
+      absent: ['获得道.?']
+    commission.quick-claim:
+      pattern: '^完成$'
+      anchor: '^军事委托$'
+      require: ['^海军食堂$']
+      absent: ['获得道.?', '委托成功']
+    commission.quick-go:
+      pattern: '^前往$'
+      anchor: '^军事委托$'
+      require: ['^海军食堂$']
+      absent: ['获得道.?', '委托成功']
+    commission.quick-enter:
+      pattern: '^军事委托$'
+      require: ['^海军食堂$']
+      absent: ['获得道.?', '委托成功']
+    commission.page:
+      pattern: '^可派出舰队$'
+    commission.list-ready:
+      pattern: '^可派出舰队$'
+      absent: ['^队伍需求$', '^推荐$', '^开始$']
+    commission.tab-urgent:
+      pattern: '^紧急$'
+      require: ['^可派出舰队$']
+      absent: ['^队伍需求$', '^暂无可以进行的委托$']
+    commission.tab-daily:
+      pattern: '^每日$'
+      require: ['^可派出舰队$']
+      absent: ['^队伍需求$']
+    commission.tab-daily-offset:
+      pattern: '^紧急$'
+      require: ['^可派出舰队$']
+      absent: ['^队伍需求$']
+      offset: [0, -4.5]
+    commission.detail-open:
+      pattern: '^队伍需求$'
+      require: ['^推荐$', '^开始$']
+    commission.detail-recommend:
+      pattern: '^推荐$'
+      require: ['^队伍需求$', '^开始$']
+    commission.detail-start:
+      pattern: '^开始$'
+      require: ['^队伍需求$', '^推荐$']
+    commission.detail-started:
+      pattern: '^队伍需求$'
+      require: ['^取消$']
+    commission.detail-collapse:
+      pattern: '^进行中$'
+      require: ['^队伍需求$', '^取消$']
+    commission.panel-idle:
+      pattern: '^海军食堂$'
+      absent: ['获得道.?', '委托成功']
+entry: start
+states:
+  start:
+    expect: commission.entry
+    transitions:
+      - {locate: commission.notice-ok, action: tap_match, next: start}
+      - {locate: commission.reward-continue, action: tap_match, next: panel}
+      - {locate: commission.exp-continue, action: tap_match, next: panel}
+      - {locate: commission.detail-collapse, action: tap_match, next: daily-list}
+      - {locate: commission.detail-recommend, action: tap_match, next: detail-start}
+      - {locate: commission.full, action: back, next: closing}
+      - {locate: commission.page, action: observe, next: urgent-check}
+      - {locate: commission.quick-claim, action: tap_match, next: panel}
+      - {locate: commission.quick-go, action: tap_match, next: urgent-check}
+      - {locate: commission.quick-enter, action: tap_match, next: urgent-check}
+      - {locate: commission.home-open, action: tap_match, next: panel}
+  panel:
+    expect: commission.panel-or-reward
+    transitions:
+      - {locate: commission.notice-ok, action: tap_match, next: panel}
+      - {locate: commission.reward-continue, action: tap_match, next: panel}
+      - {locate: commission.exp-continue, action: tap_match, next: panel}
+      - {locate: commission.quick-claim, action: tap_match, next: panel}
+      - {locate: commission.quick-go, action: tap_match, next: urgent-check}
+      - {locate: commission.quick-enter, action: tap_match, next: urgent-check}
+  urgent-check:
+    expect: commission.list-ready
+    transitions:
+      - {locate: commission.full, action: back, next: closing}
+      - {locate: commission.tab-urgent, action: tap_match, next: urgent-list}
+      - {locate: commission.list-ready, action: observe, next: daily-list}
+  urgent-list:
+    expect: commission.list-ready
+    transitions:
+      - {locate: commission.full, action: back, next: closing}
+      - {locate: commission.select-urgent, action: tap_match, next: urgent-detail}
+      - {locate: commission.tab-daily, action: tap_match, next: daily-list}
+      - {locate: commission.tab-daily-offset, action: tap_match, next: daily-list}
+  urgent-detail:
+    expect: commission.detail-open
+    transitions:
+      - {locate: commission.detail-recommend, action: tap_match, next: urgent-start}
+  urgent-start:
+    expect: commission.detail-open
+    transitions:
+      - {locate: commission.detail-start, action: tap_match, next: urgent-collapse}
+  urgent-collapse:
+    expect: commission.detail-started
+    transitions:
+      - {locate: commission.full, action: back, next: closing}
+      - {locate: commission.detail-collapse, action: tap_match, next: urgent-list}
+  daily-list:
+    expect: commission.list-ready
+    transitions:
+      - {locate: commission.full, action: back, next: closing}
+      - {locate: commission.select-daily, action: tap_match, next: detail-recommend}
+      - {locate: commission.list-ready, action: back, next: closing}
+  detail-recommend:
+    expect: commission.detail-open
+    transitions:
+      - {locate: commission.detail-recommend, action: tap_match, next: detail-start}
+  detail-start:
+    expect: commission.detail-open
+    transitions:
+      - {locate: commission.detail-start, action: tap_match, next: detail-collapse}
+  detail-collapse:
+    expect: commission.detail-started
+    transitions:
+      - {locate: commission.full, action: back, next: closing}
+      - {locate: commission.detail-collapse, action: tap_match, next: daily-list}
+  closing:
+    expect: commission.panel-or-reward
+    transitions:
+      - {locate: commission.notice-ok, action: tap_match, next: closing}
+      - {locate: commission.home, action: observe, next: done}
+      - {locate: commission.panel-idle, action: back, next: done}
+  done:
+    expect: commission.home
+    terminal: true

@@ -1,56 +1,89 @@
 version: 1
 id: azurlane-cn.daily-rewards
-title: 领取当前每日任务奖励
+title: 领取任务页全部与每周活跃奖励
 stage: draft
-requires: [android.device@1, vision.locator@1]
+locator: azurlane-cn.rewards-locator@1
+requires: [android.device@1, vision.text@1, azurlane-cn.rewards-locator@1]
 parameters:
   locators:
     missions.entry:
       pattern: '(?i)^任务|^获得道.?$|^SHIPTYPE$'
-    missions.page:
-      pattern: '^任务'
-      require: ['^前往$|^领取$']
-      absent: ['获得道.?', '(?i)^SHIPTYPE$']
+    missions.home-go:
+      pattern: '^任务$'
+      require: ['^出击$', '^建造$']
+    missions.home:
+      pattern: '^出击$'
+      require: ['^建造$']
     missions.claim-all:
       pattern: '^全部领取$'
       require: ['^领取$']
+      absent: ['获得道.?', '(?i)^SHIPTYPE$', '每周活跃奖励']
     missions.claim-one:
       pattern: '^领取$'
+      absent: ['获得道.?', '(?i)^SHIPTYPE$', '每周活跃奖励']
+    missions.weekly-tab:
+      pattern: '^每周$'
+      require: ['^任务']
+      absent: ['获得道.?', '(?i)^SHIPTYPE$', '每周活跃奖励']
+    missions.weekly-tab-offset:
+      pattern: '^全部$'
+      require: ['^任务']
+      absent: ['获得道.?', '(?i)^SHIPTYPE$', '每周活跃奖励']
+      offset: [0, 18.0]
+    missions.weekly-entry:
+      pattern: '(?i)每周活跃奖励|^获得道.?$|^SHIPTYPE$'
+    missions.weekly-page:
+      pattern: '每周活跃奖励'
+      absent: ['获得道.?', '(?i)^SHIPTYPE$']
+    missions.weekly-claim-all:
+      pattern: '^全部领取$'
+      require: ['每周活跃奖励', '^领取$']
+      absent: ['获得道.?', '(?i)^SHIPTYPE$']
+    missions.weekly-claim-one:
+      pattern: '^领取$'
+      anchor: '(?i)^COMPLETE$'
+      require: ['每周活跃奖励']
+      absent: ['获得道.?', '(?i)^SHIPTYPE$']
     reward.continue:
       pattern: '^点击继续$'
       require: ['获得道.?']
     reward.ship-continue:
       pattern: '(?i)^SHIPTYPE$'
       require: ['^检视$', '^锁定$']
-entry: missions
+entry: start
 states:
+  start:
+    expect: missions.entry
+    transitions:
+      - {locate: reward.continue, action: tap_match, next: start}
+      - {locate: reward.ship-continue, action: tap_match, next: start}
+      - {locate: missions.home-go, action: tap_match, next: missions}
+      - {locate: missions.weekly-claim-all, action: tap_match, next: weekly}
+      - {locate: missions.weekly-claim-one, action: tap_match, next: weekly}
+      - {locate: missions.weekly-progress-claim, action: tap_match, next: weekly}
+      - {locate: missions.weekly-page, action: back, next: done}
+      - {locate: missions.claim-all, action: tap_match, next: missions}
+      - {locate: missions.claim-one, action: tap_match, next: missions}
+      - {locate: missions.weekly-tab, action: tap_match, next: weekly}
+      - {locate: missions.weekly-tab-offset, action: tap_match, next: weekly}
   missions:
     expect: missions.entry
     transitions:
-      - locate: reward.continue
-        action: tap_match
-        next: settle
-      - locate: reward.ship-continue
-        action: tap_match
-        next: settle
-      - locate: missions.claim-all
-        action: tap_match
-        next: settle
-      - locate: missions.claim-one
-        action: tap_match
-        next: settle
-  settle:
-    expect: missions.entry
+      - {locate: reward.continue, action: tap_match, next: missions}
+      - {locate: reward.ship-continue, action: tap_match, next: missions}
+      - {locate: missions.claim-all, action: tap_match, next: missions}
+      - {locate: missions.claim-one, action: tap_match, next: missions}
+      - {locate: missions.weekly-tab, action: tap_match, next: weekly}
+      - {locate: missions.weekly-tab-offset, action: tap_match, next: weekly}
+  weekly:
+    expect: missions.weekly-entry
     transitions:
-      - locate: reward.continue
-        action: tap_match
-        next: settle
-      - locate: reward.ship-continue
-        action: tap_match
-        next: settle
-      - locate: missions.page
-        action: observe
-        next: done
+      - {locate: reward.continue, action: tap_match, next: weekly}
+      - {locate: reward.ship-continue, action: tap_match, next: weekly}
+      - {locate: missions.weekly-claim-all, action: tap_match, next: weekly}
+      - {locate: missions.weekly-claim-one, action: tap_match, next: weekly}
+      - {locate: missions.weekly-progress-claim, action: tap_match, next: weekly}
+      - {locate: missions.weekly-page, action: back, next: done}
   done:
-    expect: missions.page
+    expect: missions.home
     terminal: true

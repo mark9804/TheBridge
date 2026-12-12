@@ -1,0 +1,69 @@
+version: 1
+id: azurlane-cn.daily-archives
+title: 领取每日作战档案数据密钥
+stage: draft
+requires: [android.device@1, vision.locator@1]
+parameters:
+  locators:
+    archives.entry:
+      pattern: '^出击$|^作战档案$|^E\.X\.$|^获得道.?$'
+    archives.home-go:
+      pattern: '^出击$'
+      require: ['^建造$']
+    archives.sortie-go:
+      pattern: '^作战档案$'
+      require: ['^主线$']
+    archives.page:
+      pattern: '^E\.X\.$'
+      require: ['^S\.P\.$']
+      absent: ['获得道.?']
+    archives.claim:
+      pattern: '^领取$'
+      require: ['^E\.X\.$', '^S\.P\.$']
+      absent: ['获得道.?', '^(\d+)/\1$']
+    archives.claimed:
+      pattern: '^E\.X\.$'
+      require: ['^S\.P\.$']
+      absent: ['获得道.?']
+    archives.reward:
+      pattern: '^获得道.?$'
+    archives.continue:
+      pattern: '^点击继续$'
+      require: ['获得道.?']
+    archives.home:
+      pattern: '^出击$'
+      require: ['^建造$']
+entry: start
+states:
+  start:
+    expect: archives.entry
+    transitions:
+      - {locate: archives.continue, action: tap_match, next: settle}
+      - {locate: archives.claim, action: tap_match, next: reward}
+      - {locate: archives.claimed, action: back, next: return-sortie}
+      - {locate: archives.sortie-go, action: tap_match, next: archives}
+      - {locate: archives.home-go, action: tap_match, next: sortie}
+  sortie:
+    expect: archives.sortie-go
+    transitions:
+      - {locate: archives.sortie-go, action: tap_match, next: archives}
+  archives:
+    expect: archives.page
+    transitions:
+      - {locate: archives.claim, action: tap_match, next: reward}
+      - {locate: archives.claimed, action: back, next: return-sortie}
+  reward:
+    expect: archives.reward
+    transitions:
+      - {locate: archives.continue, action: tap_match, next: settle}
+  settle:
+    expect: archives.page
+    transitions:
+      - {locate: archives.page, action: back, next: return-sortie}
+  return-sortie:
+    expect: archives.sortie-go
+    transitions:
+      - {locate: archives.sortie-go, action: back, next: done}
+  done:
+    expect: archives.home
+    terminal: true

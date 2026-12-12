@@ -1,0 +1,157 @@
+version: 1
+id: azurlane-cn.daily-meta
+title: 信标META每日三次世界支援与两轮自发解析战斗
+stage: draft
+requires: [android.device@1, vision.locator@1]
+parameters:
+  locators:
+    meta.entry:
+      pattern: '^出击$|^海军食堂$|^本期信标$|^我的信标$|^信标列表$|^信标作战$|^获得道.?$|总输出伤害|战斗.成|自动作战完成'
+    meta.home-open:
+      pattern: '手册$'
+      require: ['^出击$', '^建造$']
+      absent: ['^海军食堂$']
+      offset: [-0.6, 3.8]
+    meta.home:
+      pattern: '^出击$'
+      require: ['^建造$']
+      absent: ['^海军食堂$', '^本期信标$', '^我的信标$', '^信标列表$']
+    meta.quick-enter:
+      pattern: '信标.?META'
+      require: ['^海军食堂$']
+    meta.panel-close:
+      pattern: '^海军食堂$'
+      absent: ['^本期信标$', '^我的信标$', '^信标列表$']
+    meta.auto-done-ok:
+      pattern: '^确定$'
+      require: ['自动作战完成']
+    meta.select-page:
+      pattern: '^本期信标$'
+      require: ['^档案信标$']
+      absent: ['自动作战完成']
+    meta.select-exit:
+      pattern: '^本期信标$'
+      require: ['^档案信标$']
+      absent: ['自动作战完成']
+    meta.reward-continue:
+      pattern: '^点击继续$'
+      require: ['获得道.?']
+    meta.battle-confirm:
+      pattern: '^确定$'
+      require: ['总输出伤害|战斗.成|自动作战完成']
+    meta.own-wait:
+      pattern: '^我的信标$|^本期信标$|^信标作战$|^点击继续$|^确定$|^获得道.?$'
+    meta.own-claim:
+      pattern: '^领取奖励$'
+      require: ['^我的信标$']
+      absent: ['获得道.?', '^确定$']
+    meta.own-start:
+      pattern: '^开始挑战$'
+      require: ['^我的信标$']
+      absent: ['^未发现信标$', '^领取奖励$', '获得道.?', '^确定$']
+    meta.own-analyze:
+      pattern: '^情报解析$'
+      require: ['^我的信标$', '^未发现信标$', '^[12]\d{2}/200$']
+      absent: ['获得道.?', '^确定$']
+    meta.own-to-assist:
+      pattern: '^信标列表$'
+      require: ['^我的信标$', '^未发现信标$', '^[1-3]/3$']
+      absent: ['^[12]\d{2}/200$', '获得道.?', '^确定$']
+    meta.own-done:
+      pattern: '^我的信标$'
+      require: ['^未发现信标$', '^0/3$']
+      absent: ['^[12]\d{2}/200$', '^领取奖励$', '^开始挑战$', '获得道.?', '^确定$']
+    meta.assist-wait:
+      pattern: '^信标列表$|^信标作战$|^点击继续$|^确定$|^获得道.?$'
+    meta.assist-refresh:
+      pattern: '大舰队$'
+      require: ['^信标列表$', '不可挑战']
+      offset: [4.3, 0]
+    meta.assist-start:
+      pattern: '^开始挑战$'
+      require: ['^信标列表$', '^[1-3]/3$']
+      absent: ['不可挑战', '获得道.?', '^确定$']
+    meta.assist-to-own:
+      pattern: '^我的信标$'
+      require: ['^信标列表$', '^0/3$']
+      absent: ['获得道.?', '^确定$']
+    meta.formation-ready:
+      pattern: '^出击$'
+      require: ['^信标作战$']
+    meta.list-page:
+      pattern: '^信标列表$'
+      require: ['^挑战次数$']
+      absent: ['获得道.?', '^确定$']
+    meta.my-page:
+      pattern: '^我的信标$'
+      require: ['^挑战次数$']
+      absent: ['获得道.?', '^确定$']
+entry: start
+states:
+  start:
+    expect: meta.entry
+    transitions:
+      - {locate: meta.reward-continue, action: tap_match, next: start}
+      - {locate: meta.battle-confirm, action: tap_match, next: start}
+      - {locate: meta.formation-ready, action: tap_match, next: own-battle}
+      - {locate: meta.my-page, action: observe, next: my-beacon}
+      - {locate: meta.list-page, action: observe, next: assist-list}
+      - {locate: meta.select-page, action: tap_match, next: my-beacon}
+      - {locate: meta.quick-enter, action: tap_match, next: select}
+      - {locate: meta.home-open, action: tap_match, next: panel}
+  panel:
+    expect: meta.quick-enter
+    transitions:
+      - {locate: meta.quick-enter, action: tap_match, next: select}
+  select:
+    expect: meta.entry
+    transitions:
+      - {locate: meta.auto-done-ok, action: tap_match, next: select}
+      - {locate: meta.select-page, action: tap_match, next: my-beacon}
+  my-beacon:
+    expect: meta.own-wait
+    transitions:
+      - {locate: meta.reward-continue, action: tap_match, next: my-beacon}
+      - {locate: meta.battle-confirm, action: tap_match, next: my-beacon}
+      - {locate: meta.formation-ready, action: tap_match, next: own-battle}
+      - {locate: meta.select-page, action: tap_match, next: my-beacon}
+      - {locate: meta.own-claim, action: tap_match, next: my-beacon}
+      - {locate: meta.own-start, action: tap_match, next: my-beacon}
+      - {locate: meta.own-analyze, action: tap_match, next: my-beacon}
+      - {locate: meta.own-to-assist, action: tap_match, next: assist-list}
+      - {locate: meta.own-done, action: back, next: exit-select}
+  own-battle:
+    expect: meta.own-wait
+    transitions:
+      - {locate: meta.reward-continue, action: tap_match, next: own-battle}
+      - {locate: meta.battle-confirm, action: tap_match, next: own-battle}
+      - {locate: meta.my-page, action: observe, next: my-beacon}
+  assist-list:
+    expect: meta.assist-wait
+    transitions:
+      - {locate: meta.reward-continue, action: tap_match, next: assist-list}
+      - {locate: meta.battle-confirm, action: tap_match, next: assist-list}
+      - {locate: meta.formation-ready, action: tap_match, next: assist-battle}
+      - {locate: meta.assist-to-own, action: tap_match, next: my-beacon}
+      - {locate: meta.assist-refresh, action: tap_match, next: assist-list}
+      - {locate: meta.assist-start, action: tap_match, next: assist-list}
+  assist-battle:
+    expect: meta.assist-wait
+    transitions:
+      - {locate: meta.reward-continue, action: tap_match, next: assist-battle}
+      - {locate: meta.battle-confirm, action: tap_match, next: assist-battle}
+      - {locate: meta.list-page, action: observe, next: assist-list}
+  exit-select:
+    expect: meta.entry
+    transitions:
+      - {locate: meta.home, action: observe, next: done}
+      - {locate: meta.select-exit, action: back, next: exit-panel}
+      - {locate: meta.panel-close, action: back, next: done}
+  exit-panel:
+    expect: meta.entry
+    transitions:
+      - {locate: meta.home, action: observe, next: done}
+      - {locate: meta.panel-close, action: back, next: done}
+  done:
+    expect: meta.home
+    terminal: true

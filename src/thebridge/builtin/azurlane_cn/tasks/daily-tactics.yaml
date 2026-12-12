@@ -1,0 +1,66 @@
+version: 1
+id: azurlane-cn.daily-tactics
+title: 战术学院收取已完成技能并同教材续学
+stage: draft
+requires: [android.device@1, vision.locator@1]
+parameters:
+  locators:
+    tactics.entry:
+      pattern: '^出击$|^战术学院$|^开始课程$|学习完成|是否消耗\d+本|今日还有\d+次快速完成'
+    tactics.home-open:
+      pattern: '手册$'
+      require: ['^出击$', '^建造$']
+      offset: [-0.6, 3.8]
+    tactics.home:
+      pattern: '^出击$'
+      require: ['^建造$']
+      absent: ['^海军食堂$']
+    tactics.quick-claim:
+      pattern: '^完成$'
+      anchor: '^战术学院$'
+      require: ['^海军食堂$']
+    tactics.quick-idle:
+      pattern: '^战术学院$'
+      require: ['^海军食堂$']
+    tactics.continue-confirm:
+      pattern: '^确定$'
+      require: ['学习完成|是否消耗\d+本']
+    tactics.start-course:
+      pattern: '^开始课程$'
+      require: ['^取消$']
+    tactics.course-modal:
+      pattern: '^开始课程$|学习完成|是否消耗\d+本|今日还有\d+次快速完成'
+    tactics.academy-page:
+      pattern: '今日还有\d+次快速完成'
+      absent: ['学习完成', '是否消耗\d+本', '^开始课程$']
+entry: start
+states:
+  start:
+    expect: tactics.entry
+    transitions:
+      - {locate: tactics.continue-confirm, action: tap_match, next: classroom}
+      - {locate: tactics.start-course, action: tap_match, next: classroom}
+      - {locate: tactics.quick-claim, action: tap_match, next: classroom}
+      - {locate: tactics.quick-idle, action: back, next: done}
+      - {locate: tactics.academy-page, action: back, next: done}
+      - {locate: tactics.home-open, action: tap_match, next: panel}
+  panel:
+    expect: tactics.quick-idle
+    transitions:
+      - {locate: tactics.quick-claim, action: tap_match, next: classroom}
+      - {locate: tactics.quick-idle, action: back, next: done}
+  classroom:
+    expect: tactics.course-modal
+    transitions:
+      - {locate: tactics.continue-confirm, action: tap_match, next: classroom}
+      - {locate: tactics.start-course, action: tap_match, next: classroom}
+      - {locate: tactics.academy-page, action: back, next: after-classroom}
+  after-classroom:
+    expect: tactics.entry
+    transitions:
+      - {locate: tactics.home, action: observe, next: done}
+      - {locate: tactics.quick-claim, action: tap_match, next: classroom}
+      - {locate: tactics.quick-idle, action: back, next: done}
+  done:
+    expect: tactics.home
+    terminal: true

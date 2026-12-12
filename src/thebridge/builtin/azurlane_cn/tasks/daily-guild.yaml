@@ -1,0 +1,145 @@
+version: 1
+id: azurlane-cn.daily-guild
+title: 大舰队后勤筹备、补给领取与作战首领战
+stage: draft
+requires: [android.device@1, vision.locator@1]
+parameters:
+  locators:
+    guild.entry:
+      pattern: '^出击$|^大舰队$|^今日可完成|^立即前往|^前往作战$|^参加作战|^參加作|^获得道.?$|^战斗评价$|^战斗完成$'
+    guild.home-go:
+      pattern: '大舰队$'
+      require: ['^出击$', '^建造$']
+    guild.home:
+      pattern: '^出击$'
+      require: ['^建造$']
+    guild.logistics-tab:
+      pattern: '^后勤$'
+      require: ['^大舰队$']
+      absent: ['今日可完成', '获得道.?', '^立即前往', '^前往作战$']
+    guild.logistics-tab-offset:
+      pattern: '^大舰队$'
+      absent: ['今日可完成', '获得道.?', '^立即前往', '^前往作战$', '^作战报告']
+      offset: [-3.5, 10.5]
+    guild.ops-tab:
+      pattern: '^作战$'
+      require: ['^大舰队$', '^今日可完成']
+      absent: ['获得道.?', '^确定$']
+    guild.ops-tab-offset:
+      pattern: '^大舰队$'
+      require: ['^今日可完成']
+      absent: ['获得道.?', '^确定$']
+      offset: [-3.5, 16.5]
+    guild.logistics-entry:
+      pattern: '^今日可完成|^获得道.?$|^确定$'
+    guild.logistics-page:
+      pattern: '^今日可完成'
+      absent: ['获得道.?', '^确定$']
+    guild.reward-continue:
+      pattern: '^点击继续$'
+      require: ['获得道.?|^战斗评价$|伤害']
+    guild.confirm:
+      pattern: '^确定$'
+      require: ['筹备|提交|大舰队|继续参加|正在进行中|伤害|战斗完成']
+    guild.supply-claim:
+      pattern: '^领取奖励$'
+      require: ['^今日可完成']
+      absent: ['获得道.?', '^确定$']
+    guild.donate-coin:
+      pattern: '^物资筹备$'
+      require: ['^今日可完成：[1-9]次$']
+      absent: ['获得道.?', '^确定$']
+      offset: [0, 8.1]
+    guild.donate-plate:
+      pattern: '^材料筹备'
+      require: ['^今日可完成：[1-9]次$']
+      absent: ['获得道.?', '^确定$']
+      offset: [0, 8.1]
+    guild.donate-food:
+      pattern: '^食物筹备'
+      require: ['^今日可完成：[1-9]次$']
+      absent: ['获得道.?', '^确定$']
+      offset: [0, 8.1]
+    guild.donate-merit:
+      pattern: '^战功提交$'
+      require: ['^今日可完成：[1-9]次$']
+      absent: ['获得道.?', '^确定$']
+      offset: [0, 8.1]
+    guild.ops-entry:
+      pattern: '^前往作战$|^参加作战|^參加作|^立即前往|^作战报告|^获得道.?$|^战斗评价$|^确定$|正在进行'
+    guild.ops-join-card:
+      pattern: '正在进行'
+      require: ['^大舰队$', '^作战报告']
+      absent: ['^参加作战', '^參加作', '^前往作战$', '^立即前往', '^确定$']
+    guild.ops-join:
+      pattern: '^参加作战|^參加作'
+      require: ['^大舰队$']
+      absent: ['^确定$']
+    guild.ops-boss-go:
+      pattern: '^前往作战$'
+      require: ['今日次数：[1-9]/\d+']
+      absent: ['^立即前往', '获得道.?', '^确定$']
+    guild.ops-boss-start:
+      pattern: '^立即前往'
+      require: ['^消耗']
+      absent: ['获得道.?', '^确定$']
+    guild.ops-battle-wait:
+      pattern: '^点击继续$|^确定$|^前往作战$'
+    guild.ops-done:
+      pattern: '^作战报告'
+      require: ['^大舰队$']
+      absent: ['^参加作战', '^參加作', '今日次数：[1-9]/\d+', '^立即前往', '^确定$', '获得道.?']
+entry: start
+states:
+  start:
+    expect: guild.entry
+    transitions:
+      - {locate: guild.reward-continue, action: tap_match, next: operations}
+      - {locate: guild.confirm, action: tap_match, next: operations}
+      - {locate: guild.ops-boss-start, action: tap_match, next: boss-battle}
+      - {locate: guild.ops-boss-go, action: tap_match, next: boss-prep}
+      - {locate: guild.ops-join, action: tap_match, next: operations}
+      - {locate: guild.logistics-page, action: observe, next: logistics}
+      - {locate: guild.logistics-tab, action: tap_match, next: logistics}
+      - {locate: guild.logistics-tab-offset, action: tap_match, next: logistics}
+      - {locate: guild.home-go, action: tap_match, next: hall}
+  hall:
+    expect: guild.entry
+    transitions:
+      - {locate: guild.logistics-page, action: observe, next: logistics}
+      - {locate: guild.logistics-tab, action: tap_match, next: logistics}
+      - {locate: guild.logistics-tab-offset, action: tap_match, next: logistics}
+  logistics:
+    expect: guild.logistics-entry
+    transitions:
+      - {locate: guild.reward-continue, action: tap_match, next: logistics}
+      - {locate: guild.confirm, action: tap_match, next: logistics}
+      - {locate: guild.donate-coin, action: tap_match, next: logistics}
+      - {locate: guild.donate-plate, action: tap_match, next: logistics}
+      - {locate: guild.donate-food, action: tap_match, next: logistics}
+      - {locate: guild.donate-merit, action: tap_match, next: logistics}
+      - {locate: guild.supply-claim, action: tap_match, next: logistics}
+      - {locate: guild.ops-tab, action: tap_match, next: operations}
+      - {locate: guild.ops-tab-offset, action: tap_match, next: operations}
+  operations:
+    expect: guild.ops-entry
+    transitions:
+      - {locate: guild.reward-continue, action: tap_match, next: operations}
+      - {locate: guild.confirm, action: tap_match, next: operations}
+      - {locate: guild.ops-join, action: tap_match, next: operations}
+      - {locate: guild.ops-join-card, action: tap_match, next: operations}
+      - {locate: guild.ops-boss-go, action: tap_match, next: boss-prep}
+      - {locate: guild.ops-done, action: back, next: done}
+  boss-prep:
+    expect: guild.ops-boss-start
+    transitions:
+      - {locate: guild.ops-boss-start, action: tap_match, next: boss-battle}
+  boss-battle:
+    expect: guild.ops-battle-wait
+    transitions:
+      - {locate: guild.reward-continue, action: tap_match, next: boss-battle}
+      - {locate: guild.confirm, action: tap_match, next: boss-battle}
+      - {locate: guild.ops-done, action: back, next: done}
+  done:
+    expect: guild.home
+    terminal: true

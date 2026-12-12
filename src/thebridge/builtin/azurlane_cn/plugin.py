@@ -10,10 +10,13 @@ from thebridge_core.contracts import LocatorService
 from thebridge_core.dsl import parse_task
 from thebridge_core.plugins import PluginContext, PluginSpec
 
+from .academy_locator import create_academy_locator
 from .campaign import create_campaign_locator
+from .commission_locator import create_commission_locator
 from .event_locator import create_event_locator
 from .exercise_locator import create_exercise_locator
 from .opsi_locator import create_opsi_locator
+from .rewards_locator import create_rewards_locator
 from .story_locator import create_story_locator
 
 
@@ -43,9 +46,12 @@ class AzurLaneCnPlugin:
         api=1,
         requires=(),
         provides=(
+            "azurlane-cn.academy-locator@1",
             "azurlane-cn.campaign-locator@1",
+            "azurlane-cn.commission-locator@1",
             "azurlane-cn.exercise-locator@1",
             "azurlane-cn.opsi-locator@1",
+            "azurlane-cn.rewards-locator@1",
             "azurlane-cn.event-locator@1",
             "azurlane-cn.story-locator@1",
         ),
@@ -55,9 +61,25 @@ class AzurLaneCnPlugin:
     async def activate(self, context: PluginContext, config: Config) -> None:
         del config
         context.provide(
+            "azurlane-cn.academy-locator@1",
+            _LocatorFactory(
+                lambda params, services: create_academy_locator(
+                    params, services["vision.text@1"], context.events
+                )
+            ),
+        )
+        context.provide(
             "azurlane-cn.campaign-locator@1",
             _LocatorFactory(
                 lambda params, services: create_campaign_locator(params, services["vision.text@1"])
+            ),
+        )
+        context.provide(
+            "azurlane-cn.commission-locator@1",
+            _LocatorFactory(
+                lambda params, services: create_commission_locator(
+                    params, services["vision.text@1"], context.events
+                )
             ),
         )
         context.provide(
@@ -72,6 +94,12 @@ class AzurLaneCnPlugin:
                 lambda params, services: create_opsi_locator(
                     params, services["vision.text@1"], context.events
                 )
+            ),
+        )
+        context.provide(
+            "azurlane-cn.rewards-locator@1",
+            _LocatorFactory(
+                lambda params, services: create_rewards_locator(params, services["vision.text@1"])
             ),
         )
         context.provide(

@@ -1,0 +1,66 @@
+version: 1
+id: azurlane-cn.daily-dorm
+title: 后宅收取休息经验与一键领取好感家具币
+stage: draft
+requires: [android.device@1, vision.locator@1]
+parameters:
+  locators:
+    dorm.entry:
+      pattern: '^出击$|当前楼层|^EXP\+|饿趴下|^投食$|^获得道.?$'
+    dorm.home-living:
+      pattern: '生活区?$'
+      require: ['^出击$', '^建造$']
+    dorm.home:
+      pattern: '^出击$'
+      require: ['^建造$']
+      absent: ['当前楼层']
+    dorm.living-go:
+      pattern: '后宅'
+      require: ['指挥喵']
+    dorm.exp-ok:
+      pattern: '^确定$'
+      require: ['^EXP\+|饿趴下|没有东西吃']
+    dorm.hungry-ignore:
+      pattern: '^无视$'
+      require: ['^投食$']
+    dorm.reward-continue:
+      pattern: '^点击继续$'
+      require: ['获得道.?']
+    dorm.collect-all:
+      pattern: '^分享$'
+      require: ['当前楼层', '^商店$']
+      absent: ['^EXP\+', '饿趴下', '^投食$', '获得道.?']
+      offset: [0, -7.5]
+    dorm.ready:
+      pattern: '当前楼层'
+      require: ['^分享$']
+      absent: ['^EXP\+', '饿趴下', '^投食$', '获得道.?']
+entry: start
+states:
+  start:
+    expect: dorm.entry
+    transitions:
+      - {locate: dorm.exp-ok, action: tap_match, next: dorm}
+      - {locate: dorm.hungry-ignore, action: tap_match, next: dorm}
+      - {locate: dorm.reward-continue, action: tap_match, next: dorm}
+      - {locate: dorm.collect-all, action: tap_match, next: settle}
+      - {locate: dorm.home-living, action: tap_match, next: living}
+  living:
+    expect: dorm.living-go
+    transitions:
+      - {locate: dorm.living-go, action: tap_match, next: dorm}
+  dorm:
+    expect: dorm.entry
+    transitions:
+      - {locate: dorm.exp-ok, action: tap_match, next: dorm}
+      - {locate: dorm.hungry-ignore, action: tap_match, next: dorm}
+      - {locate: dorm.reward-continue, action: tap_match, next: dorm}
+      - {locate: dorm.collect-all, action: tap_match, next: settle}
+  settle:
+    expect: dorm.entry
+    transitions:
+      - {locate: dorm.reward-continue, action: tap_match, next: settle}
+      - {locate: dorm.ready, action: back, next: done}
+  done:
+    expect: dorm.home
+    terminal: true

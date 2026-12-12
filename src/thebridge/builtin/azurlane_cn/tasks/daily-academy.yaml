@@ -1,0 +1,62 @@
+version: 1
+id: azurlane-cn.daily-academy
+title: 收取学院大讲堂教材与未超上限的石油和物资
+stage: draft
+locator: azurlane-cn.academy-locator@1
+requires: [android.device@1, vision.text@1, azurlane-cn.academy-locator@1]
+parameters:
+  locators:
+    academy.entry:
+      pattern: '^出击$|^海军食堂$'
+    academy.home-open:
+      pattern: '手册$'
+      require: ['^出击$', '^建造$']
+      absent: ['^海军食堂$']
+      offset: [-0.6, 3.8]
+    academy.home:
+      pattern: '^出击$'
+      require: ['^建造$']
+      absent: ['^海军食堂$']
+    academy.panel:
+      pattern: '^海军食堂$'
+      require: ['^小卖部$', '^大讲堂$']
+    academy.lecture-collect:
+      pattern: '^大讲堂$'
+      require: ['^海军食堂$', '^小卖部$']
+      offset: [-0.5, -5.0]
+    academy.canteen-collect:
+      pattern: '^海军食堂$'
+      require: ['^小卖部$', '^大讲堂$']
+      offset: [0.0, -5.0]
+    academy.merchant-collect:
+      pattern: '^小卖部$'
+      require: ['^海军食堂$', '^大讲堂$']
+      offset: [-0.2, -5.0]
+entry: start
+states:
+  start:
+    expect: academy.entry
+    transitions:
+      - {locate: academy.lecture-collect, action: tap_match, next: canteen}
+      - {locate: academy.home-open, action: tap_match, next: lecture}
+  lecture:
+    expect: academy.panel
+    transitions:
+      - {locate: academy.lecture-collect, action: tap_match, next: canteen}
+  canteen:
+    expect: academy.panel
+    transitions:
+      - {locate: academy.canteen-collect, action: tap_match, next: merchant}
+      - {locate: academy.canteen-skip, action: observe, next: merchant}
+  merchant:
+    expect: academy.panel
+    transitions:
+      - {locate: academy.merchant-collect, action: tap_match, next: close}
+      - {locate: academy.merchant-skip, action: observe, next: close}
+  close:
+    expect: academy.panel
+    transitions:
+      - {locate: academy.panel, action: back, next: done}
+  done:
+    expect: academy.home
+    terminal: true

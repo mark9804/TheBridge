@@ -28,9 +28,12 @@ EXPECTED_PLUGINS = {
     "builtin.azurlane-map-input",
 }
 EXPECTED_AZURLANE_LOCATORS = {
+    "azurlane-cn.academy-locator@1",
     "azurlane-cn.campaign-locator@1",
+    "azurlane-cn.commission-locator@1",
     "azurlane-cn.exercise-locator@1",
     "azurlane-cn.opsi-locator@1",
+    "azurlane-cn.rewards-locator@1",
     "azurlane-cn.event-locator@1",
     "azurlane-cn.story-locator@1",
 }
@@ -93,7 +96,7 @@ async def _check_catalog_and_schemas() -> None:
 
     tasks_dir = Path(__file__).resolve().parent / "builtin" / "azurlane_cn" / "tasks"
     yaml_files = sorted(tasks_dir.glob("*.yaml"))
-    assert len(yaml_files) == 13
+    assert len(yaml_files) == 22
     loaded_tasks = [load_task(path) for path in yaml_files]
     assert {task.id for task in loaded_tasks} == registered_ids
     for task in loaded_tasks:
@@ -391,13 +394,16 @@ async def run_checks() -> None:
     await _check_runner_and_devices()
     await _check_plugin_host_edge_cases()
 
+    from thebridge.builtin.azurlane_cn.academy_locator import check_academy_locator
     from thebridge.builtin.azurlane_cn.battlefield import check_battlefield
     from thebridge.builtin.azurlane_cn.campaign import check_campaign
+    from thebridge.builtin.azurlane_cn.commission_locator import check_commission_locator
     from thebridge.builtin.azurlane_cn.event_locator import check_event
     from thebridge.builtin.azurlane_cn.exercise import check_exercise
     from thebridge.builtin.azurlane_cn.exercise_locator import check_exercise_locator
     from thebridge.builtin.azurlane_cn.map_observation import check_map_observation
     from thebridge.builtin.azurlane_cn.opsi_locator import check_opsi_navigation
+    from thebridge.builtin.azurlane_cn.rewards_locator import check_rewards_locator
     from thebridge.builtin.azurlane_cn.story_locator import check_story_navigation
     from thebridge.builtin.azurlane_cn.story_nodes import (
         check_story_nodes,
@@ -406,9 +412,11 @@ async def run_checks() -> None:
     from thebridge.builtin.text_locator.plugin import check_text_locator
 
     await check_text_locator()
+    await check_academy_locator()
     check_battlefield()
     check_exercise()
     await check_campaign()
+    await check_commission_locator()
     await check_exercise_locator()
     await check_map_observation()
     await check_event()
@@ -416,4 +424,5 @@ async def run_checks() -> None:
     await check_story_progress_reader()
     await check_story_navigation()
     await check_opsi_navigation()
+    await check_rewards_locator()
     print("TheBridge check passed")

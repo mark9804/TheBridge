@@ -9,7 +9,7 @@
 | 可用 | 运行记录 | `thebridge.execution:RecordingDevice` | 异步写入原尺寸 PNG、透传 `tap`/`swipe`/`back`、发 `bridge.frame.captured`；`run_task` 同步落盘 `events.jsonl` |
 | 可用 | API | `thebridge.app:app` | FastAPI 生命周期 → 只读 REST `/api/v1/{health,plugins,tasks,events}` 与 SSE 事件流；构建后托管 `web/dist` |
 | 可用 | 产品公共协议 | `thebridge.vision:TextBox`、`thebridge.vision:TextOcrService`、`thebridge.vision:AppRestartableDevice` | OCR 与设备扩展契约，供基础插件、`execution.py` 与各游戏定位器共享 |
-| 可用 | 离线自检入口 | `thebridge.checks:run_checks` | `thebridge check` 唯一入口：覆盖核心/运行时/Schema/13 个任务 YAML 与 11 个模块自检 |
+| 可用 | 离线自检入口 | `thebridge.checks:run_checks` | `thebridge check` 唯一入口：覆盖核心/运行时/Schema/22 个任务 YAML 与 14 个模块自检 |
 | 可用 | 核心协议 | `thebridge_core.contracts:LocatorFactory`、`thebridge_core.contracts:DeviceService`、`thebridge_core.contracts:LocatorService` | 原始像素几何（`Point`/`Rect`/`Frame`/`Match`）、设备控制与按次构建定位器的工厂契约 |
 | 可用 | 任务 DSL | `thebridge_core.dsl:TaskSpec`、`thebridge_core.dsl:parse_task`、`thebridge_core.dsl:load_task` | YAML → Pydantic 严格校验（含 `TaskSpec.locator`、标识符/服务名约束与静态图可达性） |
 | 可用 | 插件生命周期 | `thebridge_core.plugins:PluginHost.discover`、`thebridge_core.plugins:PluginHost.start`、`thebridge_core.plugins:PluginHost.stop` | entry point `thebridge.plugins` 发现 → 拓扑排序 → 延迟配置校验与资源预检 → 激活/失败回滚/逆序撤销 |
@@ -19,10 +19,13 @@
 | 可用 | ADB 设备插件 | `thebridge.builtin.android_adb.plugin:create_plugin`、`thebridge.builtin.android_adb.plugin:AdbDevice.swipe`、`thebridge.builtin.android_adb.plugin:AdbDevice.restart_app` | `builtin.android-adb` → `android.device@1`：原始截图、`tap`/`swipe`/`back` 与显式重启应用 |
 | 可用 | macOS OCR 插件 | `thebridge.builtin.macos_vision.plugin:create_plugin`、`thebridge.builtin.macos_vision.plugin:MacosVisionOcr.read` | `builtin.macos-vision` → `vision.text@1`：Quartz 24-bit RGB `CGImage` + Vision revision 2，原图坐标与单帧缓存 |
 | 可用 | 通用定位插件 | `thebridge.builtin.text_locator.plugin:create_plugin`、`thebridge.builtin.text_locator.plugin:TextLocatorFactory`、`thebridge.builtin.text_locator.plugin:parse_text_rules` | `builtin.text-locator` → `vision.locator@1`：按次解析 `parameters.locators` 构造 `TextLocator` |
-| 可用 | OCR 复用 | `thebridge.builtin.text_locator.plugin:TextLocator.read_texts` | 通用文本规则与 `campaign`/`exercise`/`opsi`/`event`/`story` 五个国服定位器共享同帧 OCR 与空白规范化 |
-| 可用 | 国服任务插件 | `thebridge.builtin.azurlane_cn.plugin:create_plugin` | `builtin.azurlane-cn`：单一国服插件，注册 13 个活跃 YAML，并提供 5 个 `azurlane-cn.*-locator@1` 定位器工厂 |
-| 可用 | 国服定位公共工具 | `thebridge.builtin.azurlane_cn.common:split_parameters`、`thebridge.builtin.azurlane_cn.common:unique_match` | 5 个国服定位器复用的任务参数拆分（`locators` vs 业务配置）与唯一候选匹配 |
+| 可用 | OCR 复用 | `thebridge.builtin.text_locator.plugin:TextLocator.read_texts` | 通用文本规则与 `academy`/`campaign`/`commission`/`exercise`/`opsi`/`rewards`/`event`/`story` 八个国服定位器共享同帧 OCR 与空白规范化 |
+| 可用 | 国服任务插件 | `thebridge.builtin.azurlane_cn.plugin:create_plugin` | `builtin.azurlane-cn`：单一国服插件，注册 22 个活跃 YAML，并提供 8 个 `azurlane-cn.*-locator@1` 定位器工厂 |
+| 可用 | 国服定位公共工具 | `thebridge.builtin.azurlane_cn.common:split_parameters`、`thebridge.builtin.azurlane_cn.common:unique_match` | 8 个国服定位器复用的任务参数拆分（`locators` vs 业务配置）与唯一候选匹配 |
+| 可用 | 学院资源定位 | `thebridge.builtin.azurlane_cn.academy_locator:AcademyLocator.locate`、`thebridge.builtin.azurlane_cn.academy_locator:parse_resource_caps` | `azurlane-cn.academy-locator@1`：主界面顶部 2x 放大 OCR 读取油/物资软上限，超上限时跳过食堂与小卖部 |
 | 可用 | 主线定位 | `thebridge.builtin.azurlane_cn.campaign:CampaignLocator.locate` | `azurlane-cn.campaign-locator@1`：章节翻页、困难/普通模式切换、关卡与连续作战次数校验 |
+| 可用 | 军事委托定位 | `thebridge.builtin.azurlane_cn.commission_locator:CommissionLocator.locate`、`thebridge.builtin.azurlane_cn.commission_locator:select_commission` | `azurlane-cn.commission-locator@1`：可派舰队计数、委托行解析、耗油排除与夜间/奖励/最短时长排序 |
+| 可用 | 任务领奖定位 | `thebridge.builtin.azurlane_cn.rewards_locator:RewardsLocator.locate` | `azurlane-cn.rewards-locator@1`：每周活跃奖励进度 `current >= target` 判定，避免误点灰置按钮 |
 | 可用 | 演习选择 | `thebridge.builtin.azurlane_cn.exercise:select_opponent` | `exercise_locator` 复用的纯函数：按主力+先锋总战力筛不超过上限的最低对手 |
 | 可用 | 演习定位 | `thebridge.builtin.azurlane_cn.exercise_locator:ExerciseLocator.locate` | `azurlane-cn.exercise-locator@1`：四卡/详情/剩余次数识别与主动刷新控制 |
 | 可用 | 大世界定位 | `thebridge.builtin.azurlane_cn.opsi_locator:OpsiLocator.locate` | `azurlane-cn.opsi-locator@1`：任务行配对、名称排除、单条补领与行计数完成核验 |

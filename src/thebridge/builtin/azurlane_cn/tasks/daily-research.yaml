@@ -1,0 +1,55 @@
+version: 1
+id: azurlane-cn.daily-research
+title: 收取军部研究室已完成科研项目奖励
+stage: draft
+requires: [android.device@1, vision.locator@1]
+parameters:
+  locators:
+    research.entry:
+      pattern: '^出击$|^军部研究室$|^获得道.?$|^拥有：'
+    research.home-open:
+      pattern: '手册$'
+      require: ['^出击$', '^建造$']
+      absent: ['^海军食堂$', '获得道.?']
+      offset: [-0.6, 3.8]
+    research.home:
+      pattern: '^出击$'
+      require: ['^建造$']
+      absent: ['^海军食堂$', '获得道.?']
+    research.panel-or-reward:
+      pattern: '^军部研究室$|^获得道.?$|^拥有：'
+    research.info-dismiss:
+      pattern: '^确定$'
+      require: ['^拥有：']
+    research.continue:
+      pattern: '^点击继续$'
+      require: ['获得道.?']
+    research.quick-claim:
+      pattern: '^完成$'
+      anchor: '^军部研究室$'
+      require: ['^海军食堂$']
+      absent: ['获得道.?']
+    research.quick-idle:
+      pattern: '^军部研究室$'
+      require: ['^海军食堂$']
+      absent: ['获得道.?']
+entry: start
+states:
+  start:
+    expect: research.entry
+    transitions:
+      - {locate: research.info-dismiss, action: tap_match, next: panel}
+      - {locate: research.continue, action: tap_match, next: panel}
+      - {locate: research.quick-claim, action: tap_match, next: panel}
+      - {locate: research.quick-idle, action: back, next: done}
+      - {locate: research.home-open, action: tap_match, next: panel}
+  panel:
+    expect: research.panel-or-reward
+    transitions:
+      - {locate: research.info-dismiss, action: tap_match, next: panel}
+      - {locate: research.continue, action: tap_match, next: panel}
+      - {locate: research.quick-claim, action: tap_match, next: panel}
+      - {locate: research.quick-idle, action: back, next: done}
+  done:
+    expect: research.home
+    terminal: true

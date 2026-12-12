@@ -1,0 +1,164 @@
+version: 1
+id: azurlane-cn.daily-meowfficer
+title: 指挥喵免费订购、领取训练与喵窝打扫喂食陪玩
+stage: draft
+requires: [android.device@1, vision.locator@1]
+parameters:
+  locators:
+    cat.entry:
+      pattern: '^出击$|^指挥喵$|得到了充分的休息|^等级预览$|^批量加速$|每天第一次订购|每天的第一次喵箱|^合计价格|^点击空白关闭$|^获得道.?$'
+    cat.home-living:
+      pattern: '生活区?$'
+      require: ['^出击$', '^建造$']
+    cat.home:
+      pattern: '^出击$'
+      require: ['^建造$']
+      absent: ['^指挥喵$']
+    cat.living-go:
+      pattern: '指挥喵'
+      require: ['后宅']
+    cat.rest-ok:
+      pattern: '^确定$'
+      require: ['得到了充分的休息|经验喵']
+    cat.reward-continue:
+      pattern: '^点击继续$'
+      require: ['获得道.?']
+    cat.hatch-close:
+      pattern: '^点击空白关闭$'
+    cat.lodge-page:
+      pattern: '^指挥喵$'
+      require: ['猫窝容量']
+      absent: ['得到了充分的休息', '^等级预览$', '^批量加速$', '^合计价格', '获得道.?', '^点击空白关闭$']
+    cat.buy-free:
+      pattern: '(?i)^FREE$'
+      require: ['^指挥喵$', '猫窝容量']
+      absent: ['得到了充分的休息', '^合计价格']
+    cat.buy-modal:
+      pattern: '^合计价格|每天的第一次喵箱|^获得道.?$|^点击空白关闭$|^指挥喵$'
+    cat.buy-confirm:
+      pattern: '^确认$'
+      require: ['每天的第一次喵箱']
+    cat.buy-settle:
+      pattern: '^结算$'
+      require: ['每天第一次订购', '^[0OU]$']
+      absent: ['1500', '获得道.?', '每天的第一次喵箱']
+    cat.buy-done:
+      pattern: '^合计价格'
+      absent: ['^[0OU]$', '获得道.?', '每天的第一次喵箱']
+    cat.train-open:
+      pattern: '^训练[（(][1-9]'
+      require: ['^指挥喵$', '猫窝容量']
+      absent: ['得到了充分的休息', '^批量加速$']
+    cat.train-modal:
+      pattern: '^批量加速$|^点击空白关闭$|^获得道.?$'
+    cat.train-claim:
+      pattern: '(?i)^完.训练$|[CG]OMPLETE$'
+      require: ['^批量加速$']
+      absent: ['^点击空白关闭$', '获得道.?']
+    cat.train-idle:
+      pattern: '^批量加速$'
+      absent: ['^完.训练$', '(?i)[CG]OMPLETE$', '^点击空白关闭$', '获得道.?']
+    cat.home-open:
+      pattern: '^喵窝'
+      require: ['^指挥喵$', '猫窝容量']
+      absent: ['得到了充分的休息', '^等级预览$']
+    cat.home-modal:
+      pattern: '^等级预览$|^获得道.?$'
+    cat.care-bubble:
+      pattern: '^等级预览$'
+      require: ['^批量管理$']
+      absent: ['获得道.?']
+      offset: [-18.0, 6.6]
+    cat.home-ready:
+      pattern: '^等级预览$'
+      require: ['^批量管理$']
+      absent: ['获得道.?']
+entry: start
+states:
+  start:
+    expect: cat.entry
+    transitions:
+      - {locate: cat.rest-ok, action: tap_match, next: lodge}
+      - {locate: cat.hatch-close, action: tap_match, next: train}
+      - {locate: cat.reward-continue, action: tap_match, next: lodge}
+      - {locate: cat.buy-confirm, action: tap_match, next: buy-after}
+      - {locate: cat.buy-settle, action: tap_match, next: buy}
+      - {locate: cat.buy-done, action: back, next: lodge}
+      - {locate: cat.train-claim, action: tap_match, next: train}
+      - {locate: cat.train-idle, action: back, next: lodge-care}
+      - {locate: cat.care-bubble, action: tap_match, next: care-feed}
+      - {locate: cat.lodge-page, action: observe, next: lodge}
+      - {locate: cat.home-living, action: tap_match, next: living}
+  living:
+    expect: cat.living-go
+    transitions:
+      - {locate: cat.living-go, action: tap_match, next: lodge}
+  lodge:
+    expect: cat.entry
+    transitions:
+      - {locate: cat.rest-ok, action: tap_match, next: lodge}
+      - {locate: cat.reward-continue, action: tap_match, next: lodge}
+      - {locate: cat.hatch-close, action: tap_match, next: lodge}
+      - {locate: cat.buy-free, action: tap_match, next: buy}
+      - {locate: cat.train-open, action: tap_match, next: train}
+      - {locate: cat.home-open, action: tap_match, next: care-clean}
+  buy:
+    expect: cat.buy-modal
+    transitions:
+      - {locate: cat.reward-continue, action: tap_match, next: buy-after}
+      - {locate: cat.hatch-close, action: tap_match, next: buy-after}
+      - {locate: cat.buy-confirm, action: tap_match, next: buy-after}
+      - {locate: cat.buy-settle, action: tap_match, next: buy}
+      - {locate: cat.buy-done, action: back, next: lodge-after-buy}
+      - {locate: cat.lodge-page, action: observe, next: lodge-after-buy}
+  buy-after:
+    expect: cat.buy-modal
+    transitions:
+      - {locate: cat.reward-continue, action: tap_match, next: buy-after}
+      - {locate: cat.hatch-close, action: tap_match, next: buy-after}
+      - {locate: cat.buy-confirm, action: tap_match, next: buy-after}
+      - {locate: cat.buy-done, action: back, next: lodge-after-buy}
+      - {locate: cat.lodge-page, action: observe, next: lodge-after-buy}
+  lodge-after-buy:
+    expect: cat.lodge-page
+    transitions:
+      - {locate: cat.train-open, action: tap_match, next: train}
+      - {locate: cat.home-open, action: tap_match, next: care-clean}
+  train:
+    expect: cat.train-modal
+    transitions:
+      - {locate: cat.hatch-close, action: tap_match, next: train}
+      - {locate: cat.reward-continue, action: tap_match, next: train}
+      - {locate: cat.train-claim, action: tap_match, next: train}
+      - {locate: cat.train-idle, action: back, next: lodge-care}
+  lodge-care:
+    expect: cat.lodge-page
+    transitions:
+      - {locate: cat.home-open, action: tap_match, next: care-clean}
+  care-clean:
+    expect: cat.home-modal
+    transitions:
+      - {locate: cat.reward-continue, action: tap_match, next: care-clean}
+      - {locate: cat.care-bubble, action: tap_match, next: care-feed}
+  care-feed:
+    expect: cat.home-modal
+    transitions:
+      - {locate: cat.reward-continue, action: tap_match, next: care-feed}
+      - {locate: cat.care-bubble, action: tap_match, next: care-play}
+  care-play:
+    expect: cat.home-modal
+    transitions:
+      - {locate: cat.reward-continue, action: tap_match, next: care-play}
+      - {locate: cat.care-bubble, action: tap_match, next: care-close}
+  care-close:
+    expect: cat.home-modal
+    transitions:
+      - {locate: cat.reward-continue, action: tap_match, next: care-close}
+      - {locate: cat.home-ready, action: back, next: exit-lodge}
+  exit-lodge:
+    expect: cat.lodge-page
+    transitions:
+      - {locate: cat.lodge-page, action: back, next: done}
+  done:
+    expect: cat.home
+    terminal: true

@@ -75,12 +75,21 @@ cd web && pnpm build && cd .. && uv run thebridge serve
 
 ## 国服任务清单
 
-任务文件位于 `src/thebridge/builtin/azurlane_cn/tasks/`（共 13 个，由 `builtin.azurlane-cn` 统一注册）：
+任务文件位于 `src/thebridge/builtin/azurlane_cn/tasks/`（共 22 个，由 `builtin.azurlane-cn` 统一注册）：
 
 | 任务 YAML | 定位器服务 | 起始页与核心参数 | 当前状态 |
 |---|---|---|---|
+| `daily-academy.yaml` | `azurlane-cn.academy-locator@1` | 主界面或左侧快捷栏；收大讲堂教材，仅在主界面油/物资低于软上限时点击海军食堂与小卖部 | 可直接运行 |
+| `daily-archives.yaml` | `vision.locator@1` | 主界面、出击或作战档案页；领取每日作战档案数据密钥（满上限/已领自动跳过） | 可直接运行 |
+| `daily-commission.yaml` | `azurlane-cn.commission-locator@1` | 主界面、快捷栏或委托页；收已完成委托并按 `priority` 自动推荐派遣（默认排除 `自主训练` 等耗油委托） | 可直接运行 |
+| `daily-tactics.yaml` | `vision.locator@1` | 主界面、快捷栏或战术学院；收取已完成技能经验并按默认匹配教材续学 | 可直接运行 |
+| `daily-research.yaml` | `vision.locator@1` | 主界面或快捷栏；收取军部研究室已完成科研队列奖励（不自动开新项目） | 可直接运行 |
+| `daily-meta.yaml` | `vision.locator@1` | 主界面、快捷栏或信标·META；完成两轮自发信标解析/战斗/领奖与每日三次世界支援（含失效信标刷新） | 可直接运行 |
+| `daily-guild.yaml` | `vision.locator@1` | 主界面或大舰队；后勤安全筹备（物资/材料/食物/战功，不碰魔方/石油）、领补给，以及加入大舰队作战并打每日首领战 | 可直接运行 |
+| `daily-meowfficer.yaml` | `vision.locator@1` | 主界面或指挥喵；领离线休息经验、每日免费猫箱（仅 0 物资）、完成训练猫箱与喵窝打扫/喂食/陪玩 | 可直接运行 |
+| `daily-dorm.yaml` | `vision.locator@1` | 主界面或后宅；收取休息经验并一键领取好感与家具币礼盒 | 可直接运行 |
 | `daily-raid.yaml` | `vision.locator@1` | 每日挑战等级页（破交默认第二栏，其余最高档快速挑战） | 可直接运行 |
-| `daily-rewards.yaml` | `vision.locator@1` | 任务「每日」页，有可见「领取」按钮 | 可直接运行 |
+| `daily-rewards.yaml` | `azurlane-cn.rewards-locator@1` | 主界面或任务页；领取全部任务、每周任务与每周活跃进度条奖励 | 可直接运行 |
 | `daily-feed.yaml` | `vision.locator@1` | 任务「每日」页，后宅饥饿起点（`0/40000`）且持有「食物1000」 | 可直接运行 |
 | `daily-build.yaml` | `vision.locator@1` | 任务「每日」页，轻型舰建造 1 次并领奖 | 可直接运行 |
 | `daily-exercise.yaml` | `azurlane-cn.exercise-locator@1` | 主界面、每日任务、出击或演习页；参数 `max_power`、`max_refreshes` | 可直接运行 |

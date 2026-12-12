@@ -24,8 +24,6 @@ parameters:
     raid.piracy-quick:
       pattern: '^快速挑战[1-9]\d*次$'
       require: ['破交作战', '(?i)^lv[.．]?75$']
-    raid.ready:
-      pattern: '^快速挑战'
     raid.reward:
       pattern: '^获得道.?$'
     raid.continue:
@@ -47,19 +45,10 @@ states:
         next: reward
       - locate: raid.piracy-level
         action: tap_match
-        next: ready
+        next: levels
       - locate: raid.level
         action: tap_match
-        next: ready
-  ready:
-    expect: raid.ready
-    transitions:
-      - locate: raid.piracy-quick
-        action: tap_match
-        next: reward
-      - locate: raid.quick
-        action: tap_match
-        next: reward
+        next: levels
   reward:
     expect: raid.reward
     transitions:

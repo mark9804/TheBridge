@@ -22,9 +22,15 @@ class EventConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     stage: str = Field(pattern=r"^([ABCD][1-3]|H?T[1-6]|SP\d?|TS\d+)$")
-    policy: Literal["clear_all", "boss_first"] = "clear_all"
+    policy: Literal["auto", "clear_all", "boss_first"] = "auto"
     mob_fleet: Literal[1, 2] = 1
     boss_fleet: Literal[1, 2] = 2
+
+    @property
+    def effective_policy(self) -> Literal["clear_all", "boss_first"]:
+        if self.policy != "auto":
+            return self.policy
+        return "boss_first" if self.stage.startswith("SP") else "clear_all"
 
     @model_validator(mode="after")
     def distinct_fleets(self) -> EventConfig:
@@ -107,7 +113,10 @@ class EventLocator(TextLocator):
         pursue_boss = (
             bool(bosses)
             and not self.clear_blocker
-            and (self.config.policy == "boss_first" or (board.guard_count == 0 and not guards))
+            and (
+                self.config.effective_policy == "boss_first"
+                or (board.guard_count == 0 and not guards)
+            )
         )
         fleet = self.config.boss_fleet if pursue_boss else self.config.mob_fleet
         if board.active_fleet != fleet:
@@ -127,7 +136,7 @@ class EventLocator(TextLocator):
             guard_count=board.guard_count,
             mobility=board.mobility,
             allowed_cells=None if board.allowed_cells is None else set(board.allowed_cells),
-            policy=self.config.policy,
+            policy=self.config.effective_policy,
         )
         if selection.stop_reason is not None or selection.target is None:
             raise RuntimeError(
@@ -159,7 +168,12 @@ class EventLocator(TextLocator):
         self.events.emit(
             "bridge.event.map-decision",
             "builtin.azurlane-cn",
-            {"frame_id": frame.id, "kind": kind, "policy": self.config.policy, **payload},
+            {
+                "frame_id": frame.id,
+                "kind": kind,
+                "policy": self.config.effective_policy,
+                **payload,
+            },
         )
 
     async def _map_outcome(self, frame: Frame) -> Match | None:
@@ -176,6 +190,13 @@ class EventLocator(TextLocator):
             self.combat_is_boss = pending.boss
             self.pending = None
             return ready
+        victory = await super().locate(frame, "battle.victory")
+        if victory is not None:
+            if pending.kind != "attack":
+                raise RuntimeError("Unexpected battle after a movement or fleet switch")
+            self.combat_is_boss = pending.boss
+            self.pending = None
+            return victory
         if pending.kind == "attack":
             # An attack may leave a transitional map frame before battle preparation appears.
             return None
@@ -383,6 +404,22 @@ async def check_event() -> None:
         params = dict(task.parameters) | {"stage": stage, "policy": policy}
         locator = create_event_locator(params, replay, replay, EventBus())
         return locator, replay
+
+    assert EventConfig(stage="C1").effective_policy == "clear_all"
+    assert EventConfig(stage="T1", policy="auto").effective_policy == "clear_all"
+    assert EventConfig(stage="SP", policy="auto").effective_policy == "boss_first"
+    assert EventConfig(stage="C1", policy="boss_first").effective_policy == "boss_first"
+
+    # Fleet lock skips battle preparation and transitions straight from map-outcome to victory.
+    fleet_lock_boss = dict(guard_count=0, active_fleet=2, enemies=(Enemy((2, 1), boss=True),))
+    fl_locator, fl_replay = case(
+        [map2, map2, victory, reward, report, selection, selection],
+        {2: board(2, **fleet_lock_boss)},
+    )
+    fl_result = await StateRunner(fl_locator.events).run(
+        task, fl_replay, fl_locator, timeout_seconds=1
+    )
+    assert fl_result.final_state == "completed" and len(fl_replay.taps) == 4
 
     # Movement and delayed fleet switching must finish before another action is chosen.
     urgent = ("信息", "出现紧急委托《BIW装备运输》", "确定")

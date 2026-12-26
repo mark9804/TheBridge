@@ -96,7 +96,7 @@ async def _check_catalog_and_schemas() -> None:
 
     tasks_dir = Path(__file__).resolve().parent / "builtin" / "azurlane_cn" / "tasks"
     yaml_files = sorted(tasks_dir.glob("*.yaml"))
-    assert len(yaml_files) == 22
+    assert len(yaml_files) == 23
     loaded_tasks = [load_task(path) for path in yaml_files]
     assert {task.id for task in loaded_tasks} == registered_ids
     for task in loaded_tasks:

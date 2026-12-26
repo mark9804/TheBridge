@@ -9,8 +9,8 @@ requires:
   - azurlane-cn.map-observer@1
   - azurlane-cn.event-locator@1
 parameters:
-  stage: SP
-  policy: boss_first
+  stage: C1
+  policy: auto
   mob_fleet: 1
   boss_fleet: 2
   locators:
@@ -28,12 +28,12 @@ parameters:
       pattern: '^出击$'
       require: ['(?i)^编队(?:FORMATION)?$', '击破敌方舰队']
     battle.victory:
-      pattern: '^点击继续$'
+      pattern: '^点击继续'
       require: ['^战斗评价$']
     battle.reward:
       pattern: '^获得道.?$'
     battle.reward-continue:
-      pattern: '^点击继续$'
+      pattern: '^点击继续'
       require: ['^获得道.?$']
     battle.after-reward:
       pattern: '(?i)^EXP|^SHIPTYPE$'
@@ -131,6 +131,9 @@ states:
       - locate: battle.ready
         action: observe
         next: preparation
+      - locate: event.victory
+        action: tap_match
+        next: reward
       - locate: event.map-action
         action: tap_match
         next: map-outcome

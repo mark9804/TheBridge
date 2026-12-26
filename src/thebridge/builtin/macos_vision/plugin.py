@@ -34,7 +34,14 @@ class MacosVisionOcr:
     async def read(self, frame: Frame) -> tuple[TextBox, ...]:
         if self._frame is frame:
             return self._boxes
-        boxes = await asyncio.to_thread(self._read, frame)
+        for attempt in range(5):
+            try:
+                boxes = await asyncio.to_thread(self._read, frame)
+                break
+            except RuntimeError as exc:
+                if attempt == 4 or "e5rtError" not in str(exc):
+                    raise
+                await asyncio.sleep(0.25 * (2**attempt))
         self._frame, self._boxes = frame, boxes
         return boxes
 

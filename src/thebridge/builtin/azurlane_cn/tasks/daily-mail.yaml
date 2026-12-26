@@ -1,0 +1,108 @@
+version: 1
+id: azurlane-cn.daily-mail
+title: 邮箱一键领取全部附件并保留邮件
+stage: draft
+requires: [android.device@1, vision.locator@1]
+parameters:
+  locators:
+    mail.entry:
+      pattern: '(?i)^出击$|MAILBOX|储藏室$|^邮件管理$|所有邮件|是否领取所有选中的邮件|没有符合条件的邮件|^获得道.?$|^SHIPTYPE$'
+    mail.home-open:
+      pattern: '^活动汇总$'
+      require: ['^出击$', '^建造$']
+      absent: ['(?i)MAILBOX', '储藏室$', '所有邮件']
+      offset: [-8.1, -6.7]
+    mail.home:
+      pattern: '^出击$'
+      require: ['^建造$']
+      absent: ['(?i)MAILBOX', '储藏室$', '所有邮件', '获得道.?']
+    mail.page:
+      pattern: '(?i)MAILBOX|储藏室$'
+      absent: ['所有邮件', '键领取$', '是否领取所有选中的邮件', '没有符合条件的邮件', '获得道.?', '(?i)^SHIPTYPE$']
+    mail.open-manage:
+      pattern: '^邮件管理$'
+      require: ['(?i)MAILBOX|储藏室$']
+      absent: ['所有邮件', '键领取$', '是否领取所有选中的邮件', '没有符合条件的邮件', '获得道.?']
+    mail.open-manage-offset:
+      pattern: '^删除已读$'
+      require: ['(?i)MAILBOX|储藏室$']
+      absent: ['所有邮件', '键领取$', '是否领取所有选中的邮件', '没有符合条件的邮件', '获得道.?']
+      offset: [8.4, 0]
+    mail.manage-modal:
+      pattern: '^一?键领取$'
+      require: ['所有邮件', '键删除$']
+      absent: ['是否领取所有选中的邮件', '没有符合条件的邮件', '获得道.?', '(?i)^SHIPTYPE$']
+    mail.manage-close:
+      pattern: '^一?键删除$'
+      require: ['所有邮件', '键领取$']
+      absent: ['是否领取所有选中的邮件', '没有符合条件的邮件', '获得道.?']
+      offset: [3.0, -14.5]
+    mail.after-claim:
+      pattern: '(?i)^确定$|^点击继续$|^SHIPTYPE$|键领取$|MAILBOX|储藏室$'
+    mail.confirm-claim:
+      pattern: '^确定$'
+      require: ['是否领取所有选中的邮件|领取将获得']
+      absent: ['获得道.?']
+    mail.empty-confirm:
+      pattern: '^确定$'
+      require: ['没有符合条件的邮件']
+    mail.reward-continue:
+      pattern: '^点击继续$'
+      require: ['获得道.?']
+    mail.ship-continue:
+      pattern: '(?i)^SHIPTYPE$'
+      require: ['^检视$|^锁定$|^舰名']
+      absent: ['获得道.?']
+entry: start
+states:
+  start:
+    expect: mail.entry
+    transitions:
+      - {locate: mail.reward-continue, action: tap_match, next: collect}
+      - {locate: mail.ship-continue, action: tap_match, next: collect}
+      - {locate: mail.confirm-claim, action: tap_match, next: collect}
+      - {locate: mail.empty-confirm, action: tap_match, next: close-manage}
+      - {locate: mail.manage-modal, action: tap_match, next: after-claim}
+      - {locate: mail.open-manage, action: tap_match, next: manage}
+      - {locate: mail.open-manage-offset, action: tap_match, next: manage}
+      - {locate: mail.home-open, action: tap_match, next: mailbox}
+  mailbox:
+    expect: mail.page
+    transitions:
+      - {locate: mail.open-manage, action: tap_match, next: manage}
+      - {locate: mail.open-manage-offset, action: tap_match, next: manage}
+      - {locate: mail.page, action: back, next: done}
+  manage:
+    expect: mail.manage-modal
+    transitions:
+      - {locate: mail.manage-modal, action: tap_match, next: after-claim}
+  after-claim:
+    expect: mail.after-claim
+    transitions:
+      - {locate: mail.confirm-claim, action: tap_match, next: collect}
+      - {locate: mail.empty-confirm, action: tap_match, next: close-manage}
+      - {locate: mail.reward-continue, action: tap_match, next: collect}
+      - {locate: mail.ship-continue, action: tap_match, next: collect}
+  collect:
+    expect: mail.after-claim
+    transitions:
+      - {locate: mail.reward-continue, action: tap_match, next: collect}
+      - {locate: mail.ship-continue, action: tap_match, next: collect}
+      - {locate: mail.confirm-claim, action: tap_match, next: collect}
+      - {locate: mail.empty-confirm, action: tap_match, next: close-manage}
+      - {locate: mail.manage-modal, action: back, next: exit-mailbox}
+      - {locate: mail.page, action: back, next: done}
+  close-manage:
+    expect: mail.after-claim
+    transitions:
+      - {locate: mail.manage-modal, action: back, next: exit-mailbox}
+      - {locate: mail.page, action: back, next: done}
+  exit-mailbox:
+    expect: mail.entry
+    transitions:
+      - {locate: mail.home, action: observe, next: done}
+      - {locate: mail.page, action: back, next: done}
+      - {locate: mail.manage-close, action: tap_match, next: exit-mailbox}
+  done:
+    expect: mail.home
+    terminal: true

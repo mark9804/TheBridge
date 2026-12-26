@@ -94,6 +94,44 @@ def available_fleets(texts: Sequence[tuple[TextBox, str]]) -> int | None:
     return counts[0] if len(counts) == 1 else None
 
 
+def quick_claim_button(texts: Sequence[tuple[TextBox, str]]) -> TextBox | None:
+    """Locate the right-column yellow 完成 button on the home quick-drawer.
+
+    Ignores the static `[ 完成 N ]` status label sitting above `[ 进行 M ]`.
+    """
+    if not any(text == "海军食堂" for _, text in texts):
+        return None
+    if any(re.search(r"获得道.?|委托成功", text) for _, text in texts):
+        return None
+    headers = [box.box for box, text in texts if text == "军事委托"]
+    if len(headers) != 1:
+        return None
+    header = headers[0]
+    header_h = max(header.bottom - header.top, 1)
+    band_top = header.top - header_h
+    band_bottom = header.bottom + 3 * header_h
+    progress = [
+        box
+        for box, text in texts
+        if re.fullmatch(r"进行\d*", text) and band_top <= box.box.center.y <= band_bottom
+    ]
+    if not progress:
+        return None
+    min_left = max(
+        max(item.box.right for item in progress),
+        header.right + (header.right - header.left),
+    )
+    buttons = [
+        box
+        for box, text in texts
+        if text == "完成"
+        and box.box.left > min_left
+        and band_top <= box.box.center.y <= band_bottom
+    ]
+    buttons.sort(key=lambda item: (item.box.top, item.box.left))
+    return buttons[0] if buttons else None
+
+
 def commission_candidates(
     texts: Sequence[tuple[TextBox, str]],
     category: CommissionCategory,
@@ -129,7 +167,7 @@ def commission_candidates(
             (box, text)
             for box, text in texts
             if re.search(r"[\u4e00-\u9fff]{2,}", text)
-            and text not in {"可派出舰队", "概率获取", "概率狭取", "每日", "紧急", "委托"}
+            and text not in {"可派出舰队", "概率获取", "概率狭取", "每日", "紧急", "委托", "限时"}
             and abs(box.box.center.x - timer_box.box.center.x) <= 6 * th
             and 0 < timer_box.box.center.y - box.box.center.y <= 3.5 * th
         ]
@@ -200,6 +238,9 @@ class CommissionLocator(TextLocator):
         self.events = events
 
     async def locate(self, frame: Frame, locator_id: str) -> Match | None:
+        if locator_id == "commission.quick-claim":
+            button = quick_claim_button(await self.read_texts(frame))
+            return None if button is None else Match(frame.id, button.box, button.confidence)
         if locator_id not in {
             "commission.full",
             "commission.select-urgent",
@@ -336,6 +377,29 @@ async def check_commission_locator() -> None:
     full_locator = create_commission_locator(task.parameters, FakeOcr("0/4"), EventBus())
     assert await full_locator.locate(frame, "commission.full") is not None
     assert await full_locator.locate(frame, "commission.select-daily") is None
+
+    # Quick-drawer regression: ignore static `[ 完成 N ]` counter label above `[ 进行 M ]`.
+    drawer_base = [
+        (TextBox("海军食堂", Rect(220, 560, 440, 620), 1.0), "海军食堂"),
+        (TextBox("军事委托", Rect(205, 760, 435, 815), 1.0), "军事委托"),
+        (TextBox("完成", Rect(615, 785, 715, 825), 1.0), "完成"),
+        (TextBox("进行", Rect(615, 840, 715, 880), 1.0), "进行"),
+    ]
+    claim_btn = quick_claim_button(
+        [*drawer_base, (TextBox("完成", Rect(1100, 815, 1210, 860), 1.0), "完成")]
+    )
+    assert claim_btn is not None and claim_btn.box == Rect(1100, 815, 1210, 860)
+    assert quick_claim_button(drawer_base) is None
+
+    # Urgent-list regression: ignore left-column `限时` expiration countdown badge.
+    urgent_texts = [
+        (TextBox("限时", Rect(340, 1400, 465, 1445), 1.0), "限时"),
+        (TextBox("17:02:27", Rect(360, 1480, 560, 1525), 1.0), "17:02:27"),
+        (TextBox("BIW装备运输", Rect(1140, 1300, 1460, 1350), 1.0), "BIW装备运输"),
+        (TextBox("01:00:00", Rect(1230, 1410, 1450, 1455), 1.0), "01:00:00"),
+    ]
+    urgent_found = commission_candidates(urgent_texts, "urgent")
+    assert len(urgent_found) == 1 and urgent_found[0].title == "BIW装备运输"
     print("Commission locator check passed")
 
 

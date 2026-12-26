@@ -92,7 +92,7 @@ class StoryLocator(TextLocator):
             sorted(
                 code.upper()
                 for box, text in texts
-                if 0.35 < box.box.center.y / frame.height < 0.65
+                if 0.18 < box.box.center.y / frame.height < 0.85
                 for code in STORY_CODE.findall(text)
             )
         )
@@ -101,7 +101,7 @@ class StoryLocator(TextLocator):
                 box.box.center.x / frame.width
                 for box, text in texts
                 if re.fullmatch(r"STORY", text, re.I)
-                and 0.3 < box.box.center.y / frame.height < 0.6
+                and 0.18 < box.box.center.y / frame.height < 0.85
             )
         )
         previous = self._previous
@@ -170,7 +170,7 @@ class StoryLocator(TextLocator):
         if locator_id == "story-nav.next":
             if not self.candidates or self.progress is None:
                 return None
-            node = min(self.candidates, key=lambda item: item.box.left)
+            node = min(self.candidates, key=lambda item: (item.box.left, item.box.top))
             self.pending_count, _ = self.progress
             self.entered = False
             self._emit(
@@ -328,7 +328,7 @@ async def check_story_navigation() -> None:
         async def read(self, target: Frame) -> tuple[TextBox, ...]:
             values = (
                 ("获得道具", "心智魔方", "点击继续")
-                if target.id <= 2
+                if abs(target.id) <= 2
                 else ("活动・剧情", "已完成阶段：26/26已领取", "STORY")
             )
             return tuple(TextBox(value, Rect(50, 40, 100, 50), 1.0) for value in values)

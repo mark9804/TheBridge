@@ -32,7 +32,7 @@
 | 可用 | 战棋纯决策 | `thebridge.builtin.azurlane_cn.battlefield:select_target` | `event_locator` 复用的纯函数：四邻域 BFS、三态行动范围、`clear_all`/`boss_first` 目标与安全移动前缀 |
 | 依赖外部输入 | 地图观察插件 | `thebridge.builtin.azurlane_cn.map_observation:create_plugin`、`thebridge.builtin.azurlane_cn.map_observation:MapObserver`、`thebridge.builtin.azurlane_cn.map_observation:LocalMapObserver.observe`、`thebridge.builtin.azurlane_cn.map_observation:BoardObservation.validate_frame` | `builtin.azurlane-map-input` → `azurlane-cn.map-observer@1`：首次 `observe()` 懒创建会话目录与 Schema，等待外部 JSON 响应 |
 | 依赖外部输入 | 活动关卡定位 | `thebridge.builtin.azurlane_cn.event_locator:EventLocator.locate` | `azurlane-cn.event-locator@1`：结合同帧 OCR 与 `MapObserver`，驱动道中/Boss 切队、分段移动、接战与通关判定 |
-| 可用 | 剧情节点视觉 | `thebridge.builtin.azurlane_cn.story_nodes:find_story_nodes`、`thebridge.builtin.azurlane_cn.story_nodes:read_story_progress` | `story_locator` 复用的节点金/白图标与锁定识别，及 2x 局部放大进度 OCR |
+| 可用 | 剧情节点视觉 | `thebridge.builtin.azurlane_cn.story_nodes:find_story_nodes`、`thebridge.builtin.azurlane_cn.story_nodes:read_story_progress` | `story_locator` 复用的节点金/白图标与锁定识别，及 3x 局部放大进度 OCR |
 | 可用 | 剧情全量定位 | `thebridge.builtin.azurlane_cn.story_locator:StoryLocator.locate` | `azurlane-cn.story-locator@1`：剧情列表防抖扫描、边界双向拖动与进度递增核验 |
 
 ## 当前主链

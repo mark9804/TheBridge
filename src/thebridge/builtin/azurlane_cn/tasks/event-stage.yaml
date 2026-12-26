@@ -19,7 +19,8 @@ parameters:
       require: ['^关卡产出$']
     entry.fleets:
       pattern: '^立刻前往$'
-      require: ['^舰队选择$', '^可出击舰队数[:：]2/2$']
+      require: ['^舰队选择$']
+      absent: ['可出击舰队数[:：][01]/2']
     entry.map:
       pattern: '^迎击$'
       absent: ['^索[敌故]中$', '(?i)NOWSEARCHING']
@@ -28,7 +29,7 @@ parameters:
       require: ['(?i)^编队(?:FORMATION)?$', '击破敌方舰队']
     battle.victory:
       pattern: '^点击继续$'
-      require: ['^战斗评价$', '大获全胜']
+      require: ['^战斗评价$']
     battle.reward:
       pattern: '^获得道.?$'
     battle.reward-continue:
@@ -53,6 +54,9 @@ parameters:
     battle.settlement-leave:
       pattern: '^离开$'
       require: ['(?i)SETTLEREWARDS', '^再次前往$']
+    battle.urgent-commission:
+      pattern: '^确定$'
+      require: ['出现紧急委托']
 entry: resume
 states:
   resume:
@@ -61,6 +65,9 @@ states:
       - locate: event.needs-fleets
         action: observe
         next: needs-fleets
+      - locate: battle.urgent-commission
+        action: observe
+        next: returning
       - locate: battle.settlement-leave
         action: observe
         next: returning
@@ -169,6 +176,9 @@ states:
       - locate: battle.settlement-leave
         action: tap_match
         next: settlement-exit
+      - locate: battle.urgent-commission
+        action: tap_match
+        next: returning
       - locate: event.completed
         action: observe
         next: completed
@@ -178,6 +188,9 @@ states:
   settlement-exit:
     expect: event.returning
     transitions:
+      - locate: battle.urgent-commission
+        action: tap_match
+        next: settlement-exit
       - locate: event.completed
         action: observe
         next: completed

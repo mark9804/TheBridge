@@ -6,7 +6,7 @@ requires: [android.device@1, vision.locator@1]
 parameters:
   locators:
     tactics.entry:
-      pattern: '^出击$|^战术学院$|^开始课程$|学习完成|是否消耗\d+本|今日还有\d+次快速完成'
+      pattern: '(?i)^出击$|^战[术木]学院|ACADEMY|^开始课程$|学习完成|是否消耗\d+本|开启栏位|取消课程|解锁空位|今日还有\d+次快速完成'
     tactics.home-open:
       pattern: '手册$'
       require: ['^出击$', '^建造$']
@@ -22,45 +22,71 @@ parameters:
     tactics.quick-idle:
       pattern: '^战术学院$'
       require: ['^海军食堂$']
-    tactics.continue-confirm:
+    tactics.unlock-cancel:
+      pattern: '^取消$'
+      require: ['开启栏位']
+    tactics.finish-modal:
+      pattern: '学习完成|^开始课程$|是否消耗\d+本|开启栏位'
+    tactics.finish-confirm:
       pattern: '^确定$'
-      require: ['学习完成|是否消耗\d+本']
+      require: ['学习完成']
+      absent: ['开启栏位', '是否消耗\d+本']
+    tactics.consume-confirm:
+      pattern: '^确定$'
+      require: ['是否消耗\d+本']
+      absent: ['开启栏位']
     tactics.start-course:
       pattern: '^开始课程$'
       require: ['^取消$']
-    tactics.course-modal:
-      pattern: '^开始课程$|学习完成|是否消耗\d+本|今日还有\d+次快速完成'
+      absent: ['学习完成', '是否消耗\d+本', '开启栏位']
     tactics.academy-page:
-      pattern: '今日还有\d+次快速完成'
-      absent: ['学习完成', '是否消耗\d+本', '^开始课程$']
+      pattern: '(?i)取消课程|解锁空位|开始学习|点击添加|今日还有\d+次快速完成'
+      require: ['(?i)战[术木]学院|ACADEMY']
+      absent: ['学习完成', '是否消耗\d+本', '^开始课程$', '开启栏位']
 entry: start
 states:
   start:
     expect: tactics.entry
     transitions:
-      - {locate: tactics.continue-confirm, action: tap_match, next: classroom}
+      - {locate: tactics.unlock-cancel, action: tap_match, next: settling}
+      - {locate: tactics.consume-confirm, action: tap_match, next: settling}
+      - {locate: tactics.finish-confirm, action: tap_match, next: classroom}
       - {locate: tactics.start-course, action: tap_match, next: classroom}
-      - {locate: tactics.quick-claim, action: tap_match, next: classroom}
+      - {locate: tactics.quick-claim, action: tap_match, next: wait-finish}
       - {locate: tactics.quick-idle, action: back, next: done}
-      - {locate: tactics.academy-page, action: back, next: done}
+      - {locate: tactics.academy-page, action: back, next: after-classroom}
       - {locate: tactics.home-open, action: tap_match, next: panel}
   panel:
     expect: tactics.quick-idle
     transitions:
-      - {locate: tactics.quick-claim, action: tap_match, next: classroom}
+      - {locate: tactics.quick-claim, action: tap_match, next: wait-finish}
       - {locate: tactics.quick-idle, action: back, next: done}
-  classroom:
-    expect: tactics.course-modal
+  wait-finish:
+    expect: tactics.finish-modal
     transitions:
-      - {locate: tactics.continue-confirm, action: tap_match, next: classroom}
+      - {locate: tactics.unlock-cancel, action: tap_match, next: settling}
+      - {locate: tactics.finish-confirm, action: tap_match, next: classroom}
+  classroom:
+    expect: tactics.entry
+    transitions:
+      - {locate: tactics.unlock-cancel, action: tap_match, next: settling}
+      - {locate: tactics.finish-confirm, action: tap_match, next: classroom}
+      - {locate: tactics.consume-confirm, action: tap_match, next: settling}
       - {locate: tactics.start-course, action: tap_match, next: classroom}
+      - {locate: tactics.academy-page, action: back, next: after-classroom}
+  settling:
+    expect: tactics.entry
+    transitions:
+      - {locate: tactics.unlock-cancel, action: tap_match, next: settling}
+      - {locate: tactics.finish-confirm, action: tap_match, next: classroom}
       - {locate: tactics.academy-page, action: back, next: after-classroom}
   after-classroom:
     expect: tactics.entry
     transitions:
       - {locate: tactics.home, action: observe, next: done}
-      - {locate: tactics.quick-claim, action: tap_match, next: classroom}
+      - {locate: tactics.quick-claim, action: tap_match, next: wait-finish}
       - {locate: tactics.quick-idle, action: back, next: done}
+      - {locate: tactics.academy-page, action: back, next: after-classroom}
   done:
     expect: tactics.home
     terminal: true

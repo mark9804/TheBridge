@@ -21,8 +21,8 @@ RewardKind = Literal["gem", "cognitive_chip", "oil", "cube"]
 PriorityRule = Literal["night_long", "gem", "cognitive_chip", "oil", "cube", "shortest"]
 CN_TIMEZONE = timezone(timedelta(hours=8))
 DEFAULT_PRIORITY: tuple[PriorityRule, ...] = (
-    "night_long",
     "gem",
+    "night_long",
     "cognitive_chip",
     "oil",
     "cube",
@@ -57,15 +57,24 @@ def parse_duration_minutes(text: str) -> int | None:
 
 def infer_rewards(title: str, row_texts: Sequence[str]) -> frozenset[RewardKind]:
     rewards: set[RewardKind] = set()
-    if any(keyword in title for keyword in ("护卫", "钻石", "VIP")):
+    # Only the 6 BIW/NYB escort commissions (要员护卫/度假护卫/巡视护卫) can drop gems.
+    if any(keyword in title for keyword in ("要员护卫", "度假护卫", "巡视护卫", "钻石")):
         rewards.add("gem")
-    if any(keyword in title for keyword in ("战术研发", "觉醒", "心智")):
+    if any(
+        keyword in title
+        for keyword in ("战术研发", "航行训练", "防卫巡逻", "浮标检查", "觉醒", "心智")
+    ):
         rewards.add("cognitive_chip")
-    if any(keyword in title for keyword in ("资源开发", "油田", "燃料")) or any(
-        re.fullmatch(r"(?i)o[i1l]l", token) for token in row_texts
+    if (
+        any(keyword in title for keyword in ("资源开发", "油田", "燃料", "保卫运输部队", "歼灭敌"))
+        or any(re.search(r"(?i)(?:^|[^a-z])(?:BIW|NYB)", token) for token in (title, *row_texts))
+        or any(re.fullmatch(r"(?i)o[i1l]l", token) for token in row_texts)
     ):
         rewards.add("oil")
-    if any(keyword in title for keyword in ("魔方", "军需补给", "海域巡逻", "舰队演习")):
+    if any(
+        keyword in title
+        for keyword in ("日常资源开发", "高阶战术研发", "演习", "解救商船", "敌袭", "魔方")
+    ):
         rewards.add("cube")
     return frozenset(rewards)
 
@@ -251,6 +260,14 @@ async def check_commission_locator() -> None:
     assert parse_duration_minutes("10:00:00") == 600
     assert parse_duration_minutes("120~200") is None
 
+    assert infer_rewards("NYB要员护卫", ()) == frozenset({"gem", "oil"})
+    assert infer_rewards("BIW度假护卫", ()) == frozenset({"gem", "oil"})
+    assert infer_rewards("BIW装备运输", ()) == frozenset({"oil"})
+    assert infer_rewards("装备运输", ("BIW", "01:00:00")) == frozenset({"oil"})
+    assert infer_rewards("舰队护卫演习", ()) == frozenset({"cube"})
+    assert "gem" not in infer_rewards("小型商船护卫", ())
+    assert "gem" not in infer_rewards("初级矿脉护卫委托", ())
+
     box = Rect(0, 0, 10, 10)
     choices = (
         CommissionCandidate("日常资源开发IV", box, "daily", 120, frozenset({"oil"})),
@@ -273,6 +290,20 @@ async def check_commission_locator() -> None:
             now=datetime(2026, 8, 16, 12, tzinfo=CN_TIMEZONE),
         )
         == choices[3]
+    )
+    night_choices = (
+        CommissionCandidate(
+            "前沿基地防卫巡逻", box, "urgent", 480, frozenset({"cognitive_chip", "oil"})
+        ),
+        CommissionCandidate("NYB度假护卫", box, "urgent", 240, frozenset({"gem", "oil"})),
+    )
+    assert (
+        select_commission(
+            night_choices,
+            DEFAULT_PRIORITY,
+            now=datetime(2026, 8, 16, 22, tzinfo=CN_TIMEZONE),
+        )
+        == night_choices[1]
     )
 
     class FakeOcr:

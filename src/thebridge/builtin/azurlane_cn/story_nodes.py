@@ -11,7 +11,7 @@ from thebridge_core.contracts import Frame, Rect
 
 from thebridge.vision import TextBox, TextOcrService
 
-STORY_CODE = re.compile(r"(?:EP(?:S|\d+)|EX)-\d+", re.I)
+STORY_CODE = re.compile(r"(?:EP(?:[A-Z]|\d+)|EX|SP)-\d+", re.I)
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,17 +42,26 @@ async def read_story_progress(
     ocr: TextOcrService,
 ) -> tuple[int, int] | None:
     anchors = [item.box for item, text in texts if "已完成阶段" in text]
-    if len(anchors) != 1:
+    if len(anchors) > 1:
         return None
-    box = anchors[0]
-    margin = round((box.bottom - box.top) * 0.4)
-    left, right = max(0, box.left - margin), min(frame.width, box.right + margin)
-    top, bottom = max(0, box.top - margin), min(frame.height, box.bottom + margin)
+    if len(anchors) == 1:
+        box = anchors[0]
+        margin = round((box.bottom - box.top) * 0.4)
+        left, right = max(0, box.left - margin), min(frame.width, box.right + margin)
+        top, bottom = max(0, box.top - margin), min(frame.height, box.bottom + margin)
+    elif any(text.endswith("剧情") or text == "剧情模式" for _, text in texts):
+        # Bright wave backgrounds can garble the bottom-right counter in full-frame OCR.
+        left, right = round(frame.width * 0.78), round(frame.width * 0.97)
+        top, bottom = round(frame.height * 0.91), round(frame.height * 0.99)
+    else:
+        return None
     crop = Image.fromarray(frame.image[top:bottom, left:right, ::-1])
-    enlarged = crop.resize((crop.width * 2, crop.height * 2), Image.Resampling.LANCZOS)
-    local = Frame(frame.id, np.ascontiguousarray(np.asarray(enlarged)[:, :, ::-1]))
+    enlarged = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.LANCZOS)
+    local = Frame(-(frame.id or 1), np.ascontiguousarray(np.asarray(enlarged)[:, :, ::-1]))
     # Full-frame OCR confuses the narrow yellow 7 with 1 on this counter.
     text = "".join(re.sub(r"\s+", "", item.text) for item in await ocr.read(local))
+    if not anchors and "已完成阶段" not in text:
+        return None
     counts = re.findall(r"(\d+)/(\d+)", text)
     if len(counts) != 1:
         return None
@@ -73,7 +82,7 @@ def find_story_nodes(
     for item, label in texts:
         box = item.box
         height = box.bottom - box.top
-        if not 0.35 * frame.height <= box.center.y <= 0.65 * frame.height:
+        if not 0.18 * frame.height <= box.center.y <= 0.85 * frame.height:
             continue
         if len(re.findall(r"[\u4e00-\u9fff]", label)) < 2 or box.right - box.left < 2 * height:
             continue
@@ -99,17 +108,22 @@ def find_story_nodes(
             continue
         icon = Rect(left, top, right, bottom)
         pixels = frame.image[top:bottom, left:right].astype(np.int16)
-        blue, green, red = pixels[:, :, 0], pixels[:, :, 1], pixels[:, :, 2]
+        ih, iw = pixels.shape[:2]
+        core = pixels[ih // 4 : (3 * ih) // 4, iw // 4 : (3 * iw) // 4]
+        if core.size == 0:
+            continue
+        blue, green, red = core[:, :, 0], core[:, :, 1], core[:, :, 2]
         gold = (red > 150) & (green > 110) & (blue < 150)
         gold &= (red - blue > 50) & (green - blue > 35)
         fraction = float(gold.mean())
-        completed = fraction >= 0.08
-        white = (pixels.min(axis=2) > 210) & (np.ptp(pixels, axis=2) < 45)
-        if not completed and float(white.mean()) < 0.025:
+        white = (core.min(axis=2) > 210) & (np.ptp(core, axis=2) < 45)
+        white_fraction = float(white.mean())
+        completed = fraction >= 0.08 and fraction > white_fraction
+        if not completed and white_fraction < 0.025:
             continue
         locked = re.search(r"完成[A-Z]", label, re.I) is not None
         nodes.append(StoryNode(label, box, icon, completed, locked, fraction))
-    return tuple(sorted(nodes, key=lambda node: node.box.left))
+    return tuple(sorted(nodes, key=lambda node: (node.box.left, node.box.top)))
 
 
 def check_story_nodes() -> None:
@@ -178,6 +192,29 @@ def check_story_nodes() -> None:
             26,
         )
         assert parse_story_progress([text("已完成阶段：27/26", rect(0, 0, 20, 20))]) is None
+        two_row_pixels = np.zeros((600 * scale, 1000 * scale, 3), dtype=np.uint8)
+        two_row_texts = [
+            text("已完成阶段：1/36", rect(800, 560, 950, 580)),
+            text("STORY", rect(350, 140, 410, 155)),
+            text("EP1-1上行剧情", rect(355, 170, 500, 190)),
+            text("STORY", rect(350, 400, 410, 415)),
+            text("EP1-2下行剧情", rect(355, 430, 500, 450)),
+        ]
+        two_row_pixels[160 * scale : 200 * scale, 295 * scale : 330 * scale] = (245, 245, 245)
+        two_row_pixels[420 * scale : 460 * scale, 295 * scale : 330 * scale] = (245, 245, 245)
+        two_row_nodes = find_story_nodes(Frame(3, two_row_pixels), two_row_texts)
+        assert [node.label for node in two_row_nodes] == ["EP1-1上行剧情", "EP1-2下行剧情"]
+        # Orange background corners outside the diamond must not fake completion.
+        orange_bg = np.full((600 * scale, 1000 * scale, 3), (40, 145, 220), dtype=np.uint8)
+        orange_bg[275 * scale : 325 * scale, 50 * scale : 105 * scale] = (30, 30, 30)
+        orange_bg[288 * scale : 312 * scale, 65 * scale : 90 * scale] = (245, 245, 245)
+        orange_texts = [
+            text("已完成阶段：5/36", rect(800, 560, 950, 580)),
+            text("STORY", rect(120, 260, 180, 275)),
+            text("EPS-2黑日辐射", rect(125, 290, 270, 310)),
+        ]
+        orange_nodes = find_story_nodes(Frame(4, orange_bg), orange_texts)
+        assert len(orange_nodes) == 1 and not orange_nodes[0].completed
     print("Story node checks passed")
 
 
@@ -192,8 +229,8 @@ async def check_story_progress_reader() -> None:
 
         async def read(self, local: Frame) -> tuple[TextBox, ...]:
             self.calls += 1
-            assert local is not frame and local.id == frame.id
-            assert (local.width, local.height) == (372, 72)
+            assert local is not frame and local.id == -frame.id
+            assert (local.width, local.height) == (558, 108)
             assert np.array_equal(local.image[30, 30], frame.image[60, 100])
             return (TextBox("7/26", Rect(1, 1, 30, 20), 1.0),)
 
@@ -202,6 +239,18 @@ async def check_story_progress_reader() -> None:
     assert await read_story_progress(frame, (), ocr) is None
     assert await read_story_progress(frame, texts * 2, ocr) is None
     assert ocr.calls == 1
+
+    class FallbackOcr:
+        async def read(self, local: Frame) -> tuple[TextBox, ...]:
+            return (TextBox("已完成阶段：22/36", Rect(1, 1, 60, 20), 1.0),)
+
+    story_header = TextBox("致我的主角·剧情", Rect(20, 10, 120, 30), 1.0)
+    assert await read_story_progress(
+        frame, ((story_header, story_header.text),), FallbackOcr()
+    ) == (
+        22,
+        36,
+    )
     print("Story progress crop checks passed")
 
 

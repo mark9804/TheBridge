@@ -6,8 +6,8 @@ locator: azurlane-cn.commission-locator@1
 requires: [android.device@1, vision.text@1, azurlane-cn.commission-locator@1]
 parameters:
   priority:
-    - night_long
     - gem
+    - night_long
     - cognitive_chip
     - oil
     - cube
@@ -15,7 +15,7 @@ parameters:
   exclude_patterns: ['自主训练']
   locators:
     commission.entry:
-      pattern: '^出击$|^军事委托$|委托成功|^获得道.?$|^可派出舰队$|^队伍需求$|^我知道了$'
+      pattern: '^出击$|^军事委托$|委托成功|^获得道.?$|^可派出舰队$|^队伍需求$|^我知道了$|本次委托需要花费'
     commission.home-open:
       pattern: '手册$'
       require: ['^出击$', '^建造$']
@@ -58,6 +58,11 @@ parameters:
       pattern: '^紧急$'
       require: ['^可派出舰队$']
       absent: ['^队伍需求$', '^暂无可以进行的委托$']
+    commission.tab-urgent-offset:
+      pattern: '^每日$'
+      require: ['^可派出舰队$']
+      absent: ['^队伍需求$', '^暂无可以进行的委托$']
+      offset: [0, 4.5]
     commission.tab-daily:
       pattern: '^每日$'
       require: ['^可派出舰队$']
@@ -67,6 +72,10 @@ parameters:
       require: ['^可派出舰队$']
       absent: ['^队伍需求$']
       offset: [0, -4.5]
+    commission.oil-confirm:
+      pattern: '^确定$'
+      require: ['本次委托需要花费']
+      absent: ['\d{3,}石油']
     commission.detail-open:
       pattern: '^队伍需求$'
       require: ['^推荐$', '^开始$']
@@ -79,6 +88,9 @@ parameters:
     commission.detail-started:
       pattern: '^队伍需求$'
       require: ['^取消$']
+    commission.detail-after-start:
+      pattern: '^队伍需求$|^确定$'
+      require: ['^取消$|^推荐$|本次委托需要花费']
     commission.detail-collapse:
       pattern: '^进行中$'
       require: ['^队伍需求$', '^取消$']
@@ -93,7 +105,8 @@ states:
       - {locate: commission.notice-ok, action: tap_match, next: start}
       - {locate: commission.reward-continue, action: tap_match, next: panel}
       - {locate: commission.exp-continue, action: tap_match, next: panel}
-      - {locate: commission.detail-collapse, action: tap_match, next: daily-list}
+      - {locate: commission.oil-confirm, action: tap_match, next: urgent-oil-settled}
+      - {locate: commission.detail-collapse, action: tap_match, next: urgent-check}
       - {locate: commission.detail-recommend, action: tap_match, next: detail-start}
       - {locate: commission.full, action: back, next: closing}
       - {locate: commission.page, action: observe, next: urgent-check}
@@ -115,6 +128,7 @@ states:
     transitions:
       - {locate: commission.full, action: back, next: closing}
       - {locate: commission.tab-urgent, action: tap_match, next: urgent-list}
+      - {locate: commission.tab-urgent-offset, action: tap_match, next: urgent-list}
       - {locate: commission.list-ready, action: observe, next: daily-list}
   urgent-list:
     expect: commission.list-ready
@@ -132,6 +146,13 @@ states:
     transitions:
       - {locate: commission.detail-start, action: tap_match, next: urgent-collapse}
   urgent-collapse:
+    expect: commission.detail-after-start
+    transitions:
+      - {locate: commission.oil-confirm, action: tap_match, next: urgent-oil-settled}
+      - {locate: commission.full, action: back, next: closing}
+      - {locate: commission.detail-collapse, action: tap_match, next: urgent-list}
+      - {locate: commission.detail-recommend, action: tap_match, next: urgent-start}
+  urgent-oil-settled:
     expect: commission.detail-started
     transitions:
       - {locate: commission.full, action: back, next: closing}
@@ -151,6 +172,13 @@ states:
     transitions:
       - {locate: commission.detail-start, action: tap_match, next: detail-collapse}
   detail-collapse:
+    expect: commission.detail-after-start
+    transitions:
+      - {locate: commission.oil-confirm, action: tap_match, next: detail-oil-settled}
+      - {locate: commission.full, action: back, next: closing}
+      - {locate: commission.detail-collapse, action: tap_match, next: daily-list}
+      - {locate: commission.detail-recommend, action: tap_match, next: detail-start}
+  detail-oil-settled:
     expect: commission.detail-started
     transitions:
       - {locate: commission.full, action: back, next: closing}

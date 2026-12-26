@@ -21,7 +21,7 @@ from .map_observation import BoardObservation, MapObserver
 class EventConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    stage: str = Field(pattern=r"^(T[1-6]|SP)$")
+    stage: str = Field(pattern=r"^([ABCD][1-3]|H?T[1-6]|SP\d?|TS\d+)$")
     policy: Literal["clear_all", "boss_first"] = "clear_all"
     mob_fleet: Literal[1, 2] = 1
     boss_fleet: Literal[1, 2] = 2
@@ -265,7 +265,12 @@ class EventLocator(TextLocator):
         if locator_id == "event.completed":
             return await self._selection_page(frame) if self.boss_won else None
         if locator_id == "event.returning":
-            for name in ("battle.settlement-leave", "event.completed", "event.map"):
+            for name in (
+                "battle.settlement-leave",
+                "battle.urgent-commission",
+                "event.completed",
+                "event.map",
+            ):
                 match = await self.locate(frame, name)
                 if match is not None:
                     if name == "event.map":
@@ -276,6 +281,7 @@ class EventLocator(TextLocator):
         if locator_id == "event.screen":
             for name in (
                 "event.needs-fleets",
+                "battle.urgent-commission",
                 "battle.settlement-leave",
                 "event.completed",
                 "event.briefing-go",
@@ -379,23 +385,24 @@ async def check_event() -> None:
         return locator, replay
 
     # Movement and delayed fleet switching must finish before another action is chosen.
-    screens = [map1] * 4 + [ready] * 2 + [victory, reward, report]
+    urgent = ("信息", "出现紧急委托《BIW装备运输》", "确定")
+    screens = [map1] * 4 + [ready] * 2 + [victory, reward, report, urgent]
     screens += [map1] * 3 + [map2] * 4 + [ready] * 2
     screens += [victory, reward, report, selection, selection]
     boss = dict(guard_count=0, enemies=(Enemy((2, 1), boss=True),))
-    # Attack transition frames 4 and 16 deliberately have no structured map response.
+    # Attack transition frames 4 and 17 deliberately have no structured map response.
     boards = {
         2: board(2, mobility="bounded", allowed_cells=((1, 0),)),
         3: board(3, origin=(1, 0)),
-        11: board(11, origin=(2, 0), **boss),
-        13: board(13, origin=(0, 1), active_fleet=2, stable=False, **boss),
+        12: board(12, origin=(2, 0), **boss),
         14: board(14, origin=(0, 1), active_fleet=2, stable=False, **boss),
-        15: board(15, origin=(0, 1), active_fleet=2, **boss),
+        15: board(15, origin=(0, 1), active_fleet=2, stable=False, **boss),
+        16: board(16, origin=(0, 1), active_fleet=2, **boss),
     }
     locator, replay = case(screens, boards)
     result = await StateRunner(locator.events).run(task, replay, locator, timeout_seconds=1)
-    assert result.final_state == "completed" and len(replay.taps) == 12 and replay.backs == 0
-    assert not any(frame_id in (4, 12, 13, 14, 16) for frame_id, _ in replay.taps)
+    assert result.final_state == "completed" and len(replay.taps) == 13 and replay.backs == 0
+    assert not any(frame_id in (4, 13, 14, 15, 17) for frame_id, _ in replay.taps)
     events = locator.events.snapshot()
     decisions = [e.payload for e in events if e.kind == "bridge.event.map-decision"]
     assert [item["kind"] for item in decisions] == ["move", "attack", "switch", "attack"]

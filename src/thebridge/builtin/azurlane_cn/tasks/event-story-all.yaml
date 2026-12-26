@@ -16,14 +16,14 @@ parameters:
       pattern: '^确定$'
       require: ['是否确定跳过']
     story.after-skip:
-      pattern: '^跳过|^已完成阶段[:：]\d+/\d+(?:已领取)?$|^获得道.?$'
+      pattern: '^跳过|^已完成阶段[:：]\d+/\d+(?:已领取)?$|^剧情模式$|^获得道.?$'
       absent: ['是否确定跳过']
     story.reward-continue:
       pattern: '^点击继续$'
       require: ['^获得道.?$']
       absent: ['特装原型', '蓝图', '科研']
     story.returned:
-      pattern: '^已完成阶段[:：]\d+/\d+(?:已领取)?$'
+      pattern: '^已完成阶段[:：]\d+/\d+(?:已领取)?$|^剧情模式$'
       require: ['剧情$']
       absent: ['^跳过', '是否确定跳过', '^获得道.?$']
 entry: returning

@@ -9,7 +9,7 @@ parameters:
   empty_board_pattern: '当前没有任务可以接取'
   locators:
     opsi.navigation:
-      pattern: '(?i)^(出击|大型作战|情报|任务总汇|主线历程|返回海域|日常任务板)$|DETAILS$|合计获得奖励|自律寻敌$|^是否提交以下物品[？?]$|^获得道.?$'
+      pattern: '(?i)^(出击|大型作战|情报|任务总汇|主线历程|返回海域|日常任务板)$|进入海域|DETAILS$|合计获得奖励|自律寻敌$|^是否提交以下物品[？?]$|^获得道.?$'
     opsi.home:
       pattern: '^出击$'
       require: ['^建造$']
@@ -44,12 +44,12 @@ parameters:
       require: ['^区域总览']
     opsi.board-page:
       pattern: '^日常任务板$'
-      absent: ['^区域总览', '^主线历程$', '^返回海域$', '^进入海域']
+      absent: ['^区域总览', '^主线历程$', '^返回海域$', '进入海域']
     opsi.target-ready:
-      pattern: '^进入海域|^返回海域$|自律寻敌$'
+      pattern: '进入海域|^返回海域$|自律寻敌$'
       absent: ['^主线历程$', '仲裁机关', '索敌中']
     opsi.enter:
-      pattern: '^进入海域'
+      pattern: '进入海域'
       require: ['^日常任务板$']
       absent: ['仲裁机关']
     opsi.arrival:
@@ -102,6 +102,7 @@ states:
       - {locate: opsi.sea-intel, action: tap_match, next: summary}
       - {locate: opsi.sea-intel-details, action: tap_match, next: summary}
       - {locate: opsi.world-return, action: tap_match, next: sea}
+      - {locate: opsi.enter, action: tap_match, next: arrival}
       - {locate: opsi.world-board, action: tap_match, next: board}
       - {locate: opsi.home, action: tap_match, next: sortie}
       - {locate: opsi.sortie, action: tap_match, next: sea}
